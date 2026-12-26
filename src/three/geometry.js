@@ -12,6 +12,7 @@ import {
   applyForgeHeatShader,
   createLightShaftMaterial,
   createDustMaterial,
+  createForgeSparksMaterial,
 } from './shaders.js';
 
 /**
@@ -770,12 +771,39 @@ export async function createGymWorld(scene, { isMobile = false, pixelRatio = 1 }
   const dust = new THREE.Points(dustGeo, dustMat);
   scene.add(dust);
 
+  // Rising molten forge embers curling upward off BOTH 4-plate stacks at Stop 4 & Stop 5
+  const sparkCount = isMobile ? 70 : 180;
+  const sparkPos = new Float32Array(sparkCount * 3);
+  const sparkSeed = new Float32Array(sparkCount);
+  const sparkSpeed = new Float32Array(sparkCount);
+  const sparkSide = new Float32Array(sparkCount);
+  for (let i = 0; i < sparkCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    sparkPos[i * 3] = side * (0.7 + Math.random() * 0.24);
+    sparkPos[i * 3 + 1] = 0.08 + Math.random() * 0.42;
+    sparkPos[i * 3 + 2] = 0.24 + (Math.random() - 0.5) * 0.28;
+    sparkSeed[i] = Math.random();
+    sparkSpeed[i] = 0.75 + Math.random() * 1.15;
+    sparkSide[i] = side;
+  }
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  sparkGeo.setAttribute('aSeed', new THREE.BufferAttribute(sparkSeed, 1));
+  sparkGeo.setAttribute('aSpeed', new THREE.BufferAttribute(sparkSpeed, 1));
+  sparkGeo.setAttribute('aSide', new THREE.BufferAttribute(sparkSide, 1));
+  const sparksMat = createForgeSparksMaterial(pixelRatio);
+  const sparks = new THREE.Points(sparkGeo, sparksMat);
+  scene.add(sparks);
+
   return {
     barbell,
     rack,
     emberMat,
     shaftMat,
     dustMat,
+    sparksMat,
+    sparks,
+    shaft,
     doorwayGlow,
     heatUniform,
     timeUniform,

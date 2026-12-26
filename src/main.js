@@ -78,6 +78,9 @@ function finishLoader() {
   setTimeout(() => {
     loaderEl?.classList.add('is-done');
     document.body.classList.remove('is-loading');
+    document.getElementById('aperture-top')?.classList.add('is-open');
+    document.getElementById('aperture-bottom')?.classList.add('is-open');
+    gymScene.playPlateIntro();
     playDoorIntro();
   }, prefersReducedMotion ? 100 : 380);
 }
@@ -104,6 +107,14 @@ function updateKiloRail(progress) {
     kiloFillEl.style.height = `${(clamped * 100).toFixed(2)}%`;
     kiloFillEl.classList.toggle('is-hot', clamped >= 0.6 && clamped <= 0.88);
   }
+  const activeIdx =
+    clamped < 0.12 ? 0 :
+    clamped < 0.28 ? 1 :
+    clamped < 0.72 ? 2 :
+    clamped < 0.88 ? 3 : 4;
+  document.querySelectorAll('.stop-tick').forEach((el, i) => {
+    el.classList.toggle('is-active', i === activeIdx);
+  });
   const step = Math.floor(kg / 40) * 40;
   if (step !== lastClinkStep && step >= 60 && step <= 180) {
     lastClinkStep = step;
@@ -157,6 +168,31 @@ function initScrollChoreography() {
   document.querySelectorAll('.stop:not(.stop--door) .reveal-line').forEach((el) => {
     gsap.set(el, { y: 22, opacity: 0 });
   });
+
+  // Stop tick smooth-scroll navigation
+  document.querySelectorAll('.stop-tick').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = document.querySelector(btn.dataset.jump);
+      if (!target) return;
+      if (lenis) lenis.scrollTo(target, { duration: 1.35 });
+      else target.scrollIntoView({ behavior: 'smooth' });
+    });
+  });
+
+  // Subtle magnetic weight-pull hover on primary forge buttons (desktop only)
+  if (!window.matchMedia('(pointer: coarse)').matches) {
+    document.querySelectorAll('.btn-forge:not(.btn-forge--compact)').forEach((btn) => {
+      btn.addEventListener('pointermove', (e) => {
+        const r = btn.getBoundingClientRect();
+        const dx = ((e.clientX - r.left) / r.width - 0.5) * 8;
+        const dy = ((e.clientY - r.top) / r.height - 0.5) * 6;
+        btn.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      });
+      btn.addEventListener('pointerleave', () => {
+        btn.style.transform = '';
+      });
+    });
+  }
 
   // Trigger reveals smoothly per section and reverse cleanly when scrolling back up
   document.querySelectorAll('.stop--steel, .rack-beat, .stop--fire, .stop--lift').forEach((block) => {
@@ -300,6 +336,8 @@ trialForm?.addEventListener('submit', async (e) => {
 // Expose lightweight debug handle for automated visual review & FPS measurement
 window.__HARSHA_DEBUG__ = {
   jumpTo(progress) {
+    gymScene.introProgress = 1;
+    gymScene.introActive = false;
     const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
     window.scrollTo({ top: progress * maxScroll, behavior: 'instant' });
     gymScene.jumpToProgress(progress);
@@ -312,6 +350,8 @@ window.__HARSHA_DEBUG__ = {
     });
   },
   jumpToSelector(selector) {
+    gymScene.introProgress = 1;
+    gymScene.introActive = false;
     const el = document.querySelector(selector);
     if (!el) return 0;
     const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);

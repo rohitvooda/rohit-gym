@@ -75,6 +75,9 @@ export class GymScene {
     this.mouseY = 0;
     this.smoothMouseX = 0;
     this.smoothMouseY = 0;
+    this.scrollVelocity = 0;
+    this.introProgress = this.reducedMotion ? 1 : 0;
+    this.introActive = false;
     this.isVisible = true;
     this.disposed = false;
     this.clock = new THREE.Clock();
@@ -239,6 +242,9 @@ export class GymScene {
       if (this.world?.dustMat) {
         this.world.dustMat.uniforms.uPixelRatio.value = this.pixelRatio;
       }
+      if (this.world?.sparksMat) {
+        this.world.sparksMat.uniforms.uPixelRatio.value = this.pixelRatio;
+      }
     };
 
     this._onMouseMove = (e) => {
@@ -262,10 +268,19 @@ export class GymScene {
     const kf = this.isMobile ? MOBILE_KEYFRAMES : DESKTOP_KEYFRAMES;
     const sample = sampleKeyframes(kf, t);
 
-    // Subtle mouse parallax (calmed down in reduced motion mode)
+    // Subtle mouse parallax + alive handheld breath (calmed down in reduced motion mode)
+    const elapsed = this.clock.getElapsedTime();
     const parallax = this.reducedMotion ? 0 : 1;
-    const px = sample.pos[0] + this.smoothMouseX * 0.14 * parallax;
-    const py = sample.pos[1] - this.smoothMouseY * 0.08 * parallax;
+    const breathX = Math.sin(elapsed * 0.55) * 0.032 * parallax;
+    const breathY = Math.cos(elapsed * 0.42) * 0.022 * parallax;
+
+    // Subtle heavy bar tremor right as the 180 kg lift breaks off the floor (0.84 -> 0.92)
+    const pullBreak = THREE.MathUtils.smoothstep(t, 0.82, 0.87) * (1.0 - THREE.MathUtils.smoothstep(t, 0.91, 0.96));
+    const tremorX = Math.sin(elapsed * 52.0) * 0.008 * pullBreak * parallax;
+    const tremorY = Math.cos(elapsed * 61.0) * 0.008 * pullBreak * parallax;
+
+    const px = sample.pos[0] + this.smoothMouseX * 0.16 * parallax + breathX + tremorX;
+    const py = sample.pos[1] - this.smoothMouseY * 0.09 * parallax + breathY + tremorY;
     const pz = sample.pos[2];
 
     this.camera.position.set(px, py, pz);
@@ -274,36 +289,56 @@ export class GymScene {
       sample.look[1] - this.smoothMouseY * 0.04 * parallax,
       sample.look[2]
     );
-    if (Math.abs(this.camera.fov - sample.fov) > 0.05) {
-      this.camera.fov = sample.fov;
+    // Subtle cinema dolly FOV kick from scroll velocity
+    const fovKick = Math.min(2.2, Math.abs(this.scrollVelocity) * 14) * parallax;
+    const targetFov = sample.fov + fovKick;
+    if (Math.abs(this.camera.fov - targetFov) > 0.04) {
+      this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
 
-    // Light reacts softly to the mouse
-    this.barHighlight.position.x = -0.4 + this.smoothMouseX * 0.65 * parallax;
-    this.barHighlight.position.z = 1.45 - this.smoothMouseY * 0.35 * parallax;
+    // Light reacts softly to the mouse + rakes across power rack holes during Stop 3
+    const rackSweep = THREE.MathUtils.smoothstep(t, 0.25, 0.42) * (1.0 - THREE.MathUtils.smoothstep(t, 0.56, 0.7));
+    this.barHighlight.position.x = -0.4 + this.smoothMouseX * 0.68 * parallax + Math.sin(elapsed * 0.9) * 0.45 * rackSweep;
+    this.barHighlight.position.z = 1.45 - this.smoothMouseY * 0.35 * parallax - rackSweep * 0.65;
+    this.barHighlight.intensity = 4.5 + rackSweep * 2.8;
 
     if (!this.world) return;
 
+    // Physical 3D plate slide-on reveal right as the site opens (0 -> 1 over 1.6s)
+    this.world.barbell.setLoadProgress(this.introProgress);
+
     // 1) Subtle bar rotation during early stops so embossed metal sweeps the key light
-    const spinT = THREE.MathUtils.clamp(t / 0.35, 0, 1);
-    this.world.barbell.group.rotation.x = spinT * 0.38;
+    const spinT = THREE.MathUtils.clamp(t / 0.38, 0, 1);
+    this.world.barbell.group.rotation.x = spinT * 0.44 + Math.sin(elapsed * 0.5) * 0.015 * parallax;
 
     // 2) Stop 4 "THE FIRE" (0.68 -> 0.96): peaks squarely when "Steel is made in fire." settles!
     const heatIn = THREE.MathUtils.smoothstep(t, 0.68, 0.81);
     const heatOut = 1.0 - THREE.MathUtils.smoothstep(t, 0.88, 0.96);
-    const heat = THREE.MathUtils.clamp(heatIn * heatOut, 0, 1);
+    const baseHeat = THREE.MathUtils.clamp(heatIn * heatOut, 0, 1);
+    // Subtle molten furnace pulse
+    const furnacePulse = baseHeat > 0.02 ? 0.92 + 0.08 * Math.sin(elapsed * 2.6) : 1.0;
+    const heat = baseHeat * furnacePulse;
 
     this.world.heatUniform.value = heat;
     this.world.dustMat.uniforms.uHeat.value = heat;
     this.world.shaftMat.uniforms.uHeatMix.value = heat;
-    this.world.emberMat.opacity = heat * 0.7;
+    this.world.emberMat.opacity = heat * 0.78;
+    if (this.world.sparksMat) {
+      this.world.sparksMat.uniforms.uHeat.value = Math.max(heat, t > 0.88 ? 0.36 : 0);
+      this.world.sparks.position.y = Math.max(0, this.world.barbell.group.position.y - this.world.barbell.restHeight);
+    }
+
+    // Gentle dawn-wind sway on volumetric doorway light shaft
+    if (this.world.shaft && !this.reducedMotion) {
+      this.world.shaft.rotation.z = -0.38 + Math.sin(elapsed * 0.38) * 0.018;
+    }
 
     // Forge point light warms the steel and rubber floor with rich ember bounce
-    this.forgeLight.intensity = 0.22 + heat * 9.2;
+    this.forgeLight.intensity = 0.22 + heat * 9.8;
     this.forgeLight.position.y = 0.44 + heat * 0.16;
     this.forgeLight.position.z = 0.38;
-    this.keyLight.intensity = THREE.MathUtils.lerp(3.4, 1.55, heat * 0.72);
+    this.keyLight.intensity = THREE.MathUtils.lerp(3.4, 1.5, heat * 0.72);
 
     // 3) Stop 5 "THE LIFT" (0.83 -> 1.00): bar bends slightly, peels off the floor, rises to top
     const bendT = THREE.MathUtils.smoothstep(t, 0.81, 0.91);
@@ -330,10 +365,19 @@ export class GymScene {
       this.world.timeUniform.value = t;
       this.world.dustMat.uniforms.uTime.value = this.reducedMotion ? 0 : t;
       this.world.shaftMat.uniforms.uTime.value = this.reducedMotion ? 0 : t;
+      if (this.world.sparksMat) {
+        this.world.sparksMat.uniforms.uTime.value = this.reducedMotion ? 0 : t;
+      }
     }
 
+    if (this.introActive && this.introProgress < 1) {
+      this.introProgress = Math.min(1, this.introProgress + dt * 0.82);
+    }
+
+    const prevScroll = this.smoothScroll;
     const damp = this.reducedMotion ? 1.0 : Math.min(1, dt * 8.5);
     this.smoothScroll += (this.targetScroll - this.smoothScroll) * damp;
+    this.scrollVelocity = (this.smoothScroll - prevScroll) / Math.max(dt, 0.008);
     this.smoothMouseX += (this.mouseX - this.smoothMouseX) * Math.min(1, dt * 5.0);
     this.smoothMouseY += (this.mouseY - this.smoothMouseY) * Math.min(1, dt * 5.0);
 
@@ -344,6 +388,15 @@ export class GymScene {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+  }
+
+  playPlateIntro() {
+    if (this.reducedMotion) {
+      this.introProgress = 1;
+      return;
+    }
+    this.introProgress = 0.0;
+    this.introActive = true;
   }
 
   start() {

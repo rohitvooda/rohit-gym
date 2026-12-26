@@ -44,6 +44,10 @@
     <div class="stage-scrim" aria-hidden="true"></div>
     <div class="stage-grain" aria-hidden="true"></div>
 
+    <!-- Cinema letterbox aperture bars that part open when the gym unlocks -->
+    <div class="aperture aperture--top" id="aperture-top" aria-hidden="true"></div>
+    <div class="aperture aperture--bottom" id="aperture-bottom" aria-hidden="true"></div>
+
     <!-- Loading Curtain: barbell loads plate by plate with REAL percentage -->
     <div id="loader" role="status" aria-live="polite" aria-label="Loading 3D gym">
       <div class="loader-inner">
@@ -112,6 +116,15 @@
       </div>
       <div class="kilo-cap">180</div>
     </aside>
+
+    <!-- Subtle interactive stop ticks (01..05) -->
+    <nav class="stop-ticks" aria-label="Jump to lift stop">
+      <button type="button" class="stop-tick is-active" data-jump="#stop-door" aria-label="Stop 1: The door">01</button>
+      <button type="button" class="stop-tick" data-jump="#stop-steel" aria-label="Stop 2: The steel">02</button>
+      <button type="button" class="stop-tick" data-jump="#stop-rack" aria-label="Stop 3: The rack">03</button>
+      <button type="button" class="stop-tick" data-jump="#stop-fire" aria-label="Stop 4: The fire">04</button>
+      <button type="button" class="stop-tick" data-jump="#stop-lift" aria-label="Stop 5: The lift">05</button>
+    </nav>
 
     <!-- Continuous Scroll Narrative: One Lift, Five Stops -->
     <main id="experience">

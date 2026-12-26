@@ -616,9 +616,84 @@ body.is-loading {
 }
 
 .scroll-cue-line {
-  width: 36px;
+  position: relative;
+  width: 44px;
   height: 1px;
-  background: var(--steel);
+  background: rgba(138, 143, 152, 0.35);
+  overflow: hidden;
+}
+
+.scroll-cue-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--forge);
+  transform: translateX(-100%);
+  animation: cueSweep 2.1s var(--ease-heavy) infinite;
+}
+
+@keyframes cueSweep {
+  0% { transform: translateX(-100%); }
+  55% { transform: translateX(0%); }
+  100% { transform: translateX(100%); }
+}
+
+/* ---------------- Cinema Aperture Reveal Bars ---------------- */
+.aperture {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 9vh;
+  background: #0B0B0C;
+  z-index: 38;
+  pointer-events: none;
+  transition: transform 1.1s var(--ease-heavy);
+}
+.aperture--top {
+  top: 0;
+  transform-origin: top center;
+}
+.aperture--bottom {
+  bottom: 0;
+  transform-origin: bottom center;
+}
+.aperture.is-open {
+  transform: scaleY(0);
+}
+
+/* ---------------- Subtle Interactive Stop Ticks (01..05) ---------------- */
+.stop-ticks {
+  position: fixed;
+  right: clamp(14px, 2.4vw, 34px);
+  bottom: 74px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.stop-tick {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--steel-dim);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.stop-tick:hover {
+  color: var(--bone);
+}
+
+.stop-tick.is-active {
+  color: var(--forge);
+  transform: translateX(-2px);
 }
 
 /* Line-mask animation containers */
@@ -825,6 +900,10 @@ body.is-loading {
     transform: none;
   }
 
+  .stop-ticks {
+    display: none;
+  }
+
   .kilo-track {
     height: 92px;
   }
@@ -898,6 +977,13 @@ body.is-loading {
   .reveal-line {
     opacity: 1 !important;
     transform: none !important;
+  }
+  .aperture {
+    display: none;
+  }
+  .scroll-cue-line::after {
+    animation: none;
+    transform: translateX(0);
   }
   #loader {
     transition: none;

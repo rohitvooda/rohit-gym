@@ -197,3 +197,57 @@ export function createDustMaterial(pixelRatio = 1) {
     `,
   });
 }
+
+/**
+ * Custom GLSL rising forge embers/sparks curling off the molten plates at Stop 4 & Stop 5.
+ * Invisible when steel is cold (uHeat = 0), blazing upward smoothly when forged.
+ */
+export function createForgeSparksMaterial(pixelRatio = 1) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uHeat: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+    },
+    vertexShader: `
+      attribute float aSeed;
+      attribute float aSpeed;
+      attribute float aSide;
+      uniform float uTime;
+      uniform float uHeat;
+      uniform float uPixelRatio;
+      varying float vLife;
+      varying float vSeed;
+      void main() {
+        float life = fract(uTime * aSpeed * 0.34 + aSeed);
+        vLife = life;
+        vSeed = aSeed;
+        vec3 pos = position;
+        pos.y += life * (1.2 + aSeed * 1.45);
+        pos.x += sin(uTime * 1.8 + aSeed * 20.0) * 0.08 * life + aSide * life * 0.18;
+        pos.z += cos(uTime * 1.5 + aSeed * 15.0) * 0.07 * life;
+        vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float size = mix(24.0, 4.0, life) * (0.65 + 0.7 * fract(aSeed * 7.3));
+        gl_PointSize = (size * uPixelRatio * (0.4 + 0.6 * uHeat)) / max(-mv.z, 0.5);
+      }
+    `,
+    fragmentShader: `
+      uniform float uHeat;
+      varying float vLife;
+      varying float vSeed;
+      void main() {
+        if (uHeat < 0.02) discard;
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float core = pow(1.0 - d * 2.0, 2.8);
+        float fade = smoothstep(0.0, 0.12, vLife) * (1.0 - smoothstep(0.42, 1.0, vLife));
+        vec3 hotCol = mix(vec3(1.0, 0.86, 0.45), vec3(1.0, 0.34, 0.08), vLife * 1.15);
+        gl_FragColor = vec4(hotCol, core * fade * uHeat * 0.95);
+      }
+    `,
+  });
+}
