@@ -26,6 +26,7 @@
     </header>
 
     <main class="pay-shell">
+      <!-- Status / Receipt View -->
       <div id="pay-status-card" class="adm-card" hidden>
         <h1 class="adm-title" id="pay-status-heading">Payment status</h1>
         <div id="pay-status-body" class="pay-details"></div>
@@ -33,7 +34,9 @@
         <!-- Post-payment WhatsApp Group Auto-Invite Banner -->
         <div id="wa-group-unlock" class="wa-unlock-box" hidden>
           <div class="wa-unlock-title">Welcome to the gym group</div>
-          <p class="adm-muted" style="margin:0;">Tap below to join the private members-only WhatsApp group for batch updates, form tips, and schedules.</p>
+          <p class="adm-muted" id="wa-countdown-text" style="margin:0;">
+            Payment verified. Tap below to join the official members-only WhatsApp group.
+          </p>
           <a id="wa-group-join-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn-forge btn-forge--full">
             Join WhatsApp Group
           </a>
@@ -43,29 +46,83 @@
           Simulate test payment confirmation
         </button>
         <p class="adm-muted" id="pay-status-note"></p>
+        <a href="/pay.html" class="adm-btn-ghost" style="align-self:flex-start;">New payment</a>
       </div>
 
+      <!-- Checkout View: UPI (GPay / PhonePe / Paytm) + Stripe Card -->
       <div id="pay-create-card" class="adm-card">
-        <h1 class="adm-title">Membership Checkout</h1>
-        <p class="adm-muted" id="pay-mode-banner">Checking Stripe connection...</p>
-        <form id="self-pay-form" class="adm-form">
+        <h1 class="adm-title">Membership Payment</h1>
+        <p class="adm-muted" style="margin:0;">Pay with UPI or Card. As soon as your payment is confirmed, the official Rohit Gym WhatsApp group link unlocks automatically.</p>
+
+        <div class="pay-mode-tabs" role="tablist">
+          <button type="button" class="pay-mode-tab is-active" data-pay-tab="upi" role="tab">UPI (GPay / PhonePe)</button>
+          <button type="button" class="pay-mode-tab" data-pay-tab="stripe" role="tab">Card (Stripe)</button>
+        </div>
+
+        <!-- Shared Program & Amount Selector -->
+        <div class="field-row">
           <label class="field">
-            <span>Full name</span>
-            <input type="text" name="member_name" required placeholder="Your name" />
+            <span>Program</span>
+            <select id="shared-plan-select"></select>
           </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Program</span>
-              <select name="plan_id" id="self-plan-select"></select>
-            </label>
-            <label class="field">
-              <span>Amount (INR)</span>
-              <input type="number" name="amount_inr" min="1" step="1" required placeholder="Confirm with coach" />
-            </label>
+          <label class="field">
+            <span>Amount (INR)</span>
+            <input type="number" id="shared-amount-input" min="1" step="1" required placeholder="1300" />
+          </label>
+        </div>
+
+        <!-- UPI PANEL -->
+        <div id="panel-upi" class="pay-panel">
+          <div id="upi-qr-box" class="upi-qr-box">
+            <canvas id="upi-qr-canvas" width="210" height="210" aria-label="UPI payment QR code"></canvas>
+            <img id="upi-qr-img" alt="UPI payment QR code" hidden />
+            <div class="upi-id-row">
+              <div>
+                <div class="status-key">UPI ID</div>
+                <div id="upi-id-text" class="upi-id-val">Not set yet</div>
+              </div>
+              <button type="button" class="adm-btn-sm" id="copy-upi-btn" hidden>Copy</button>
+            </div>
+            <a id="open-upi-app-btn" href="#" class="adm-btn-ghost adm-btn-full" hidden>
+              Open GPay / PhonePe / Paytm
+            </a>
+            <p class="adm-hint" id="upi-setup-hint" style="margin:0;text-align:center;" hidden>
+              Owner: add your real UPI ID or upload your QR code in <strong>Owner Console → Database, Sheets &amp; Settings</strong>.
+            </p>
           </div>
-          <button type="submit" class="btn-forge btn-forge--full">Proceed to Stripe Checkout</button>
-          <p class="adm-feedback" id="self-pay-feedback"></p>
-        </form>
+
+          <form id="upi-submit-form" class="adm-form">
+            <div class="field-row">
+              <label class="field">
+                <span>Full name</span>
+                <input type="text" name="member_name" required placeholder="Your full name" />
+              </label>
+              <label class="field">
+                <span>WhatsApp number</span>
+                <input type="tel" name="phone" required placeholder="91XXXXXXXXXX" />
+              </label>
+            </div>
+            <label class="field">
+              <span>UPI Transaction / UTR ID (12 digits)</span>
+              <input type="text" name="utr" required minlength="6" placeholder="e.g. 436123456789" />
+            </label>
+            <button type="submit" class="btn-forge btn-forge--full">Submit UPI Payment &amp; Get Group Link</button>
+            <p class="adm-feedback" id="upi-feedback"></p>
+          </form>
+        </div>
+
+        <!-- STRIPE CARD PANEL -->
+        <div id="panel-stripe" class="pay-panel" hidden>
+          <p class="adm-muted" id="pay-mode-banner" style="margin:0;">Checking Stripe connection...</p>
+          <form id="self-pay-form" class="adm-form">
+            <label class="field">
+              <span>Full name</span>
+              <input type="text" name="member_name" required placeholder="Your name" />
+            </label>
+            <button type="submit" class="btn-forge btn-forge--full">Proceed to Stripe Checkout</button>
+            <p class="adm-feedback" id="self-pay-feedback"></p>
+          </form>
+        </div>
       </div>
     </main>
 

@@ -131,6 +131,31 @@ async function run() {
     // Delete member
     assert.equal((await fetch(`${BASE}/api/admin/members/${member.id}`, { method: 'DELETE', headers: authHeaders })).status, 200);
     console.log('✓ Member delete OK');
+
+    // Public UPI UTR submission -> hidden while pending -> unlocked when owner approves!
+    const upiRes = await fetch(`${BASE}/api/payments/submit-upi`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        member_name: 'Suresh UPI',
+        phone: '919876599999',
+        utr: '436199887766',
+        plan_id: 'powerlifting',
+        amount_inr: 1300,
+      }),
+    });
+    assert.equal(upiRes.status, 201);
+    const upi = await upiRes.json();
+    const upiPending = await (await fetch(`${BASE}/api/payments/lookup/${upi.paymentId}`)).json();
+    assert.equal(upiPending.whatsappGroupUrl, '');
+    await fetch(`${BASE}/api/admin/payments/${upi.paymentId}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'paid' }),
+    });
+    const upiPaid = await (await fetch(`${BASE}/api/payments/lookup/${upi.paymentId}`)).json();
+    assert.equal(upiPaid.whatsappGroupUrl, 'https://chat.whatsapp.com/TestInviteCode123');
+    console.log('✓ UPI submission -> owner approval -> WhatsApp group unlock OK');
   } finally {
     srv.kill();
     await new Promise((r) => setTimeout(r, 250));

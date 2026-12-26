@@ -344,7 +344,10 @@ function renderAll() {
   bindVal('set-timings', state.settings.timings);
   bindVal('wa-setting-input', state.settings.whatsappNumber);
   bindVal('set-group-url', state.settings.whatsappGroupUrl);
+  bindVal('set-upi-id', state.settings.upiId);
+  bindVal('set-upi-name', state.settings.upiPayeeName);
   bindVal('set-sheets-url', state.settings.sheetsWebhookUrl);
+  setAdminUpiQrPreview(state.settings.upiQrImage || '');
 
   renderMembers();
   renderTrials();
@@ -558,13 +561,13 @@ function renderPayments() {
       return `
       <tr>
         <td>${esc(String(p.created_at).slice(0, 10))}</td>
-        <td><strong>${esc(p.member_name)}</strong></td>
+        <td><strong>${esc(p.member_name)}</strong>${p.notes ? `<div class="cell-sub">${esc(p.notes)}</div>` : ''}</td>
         <td>${esc(p.plan_name || '—')}</td>
         <td>₹${formatInr(p.amount_inr)}</td>
         <td style="text-transform:uppercase;">${esc(p.method)}</td>
         <td><span class="${badgeClass(p.status)}">${esc(p.status)}</span></td>
         <td class="actions-cell">
-          ${p.status === 'pending' ? `<button type="button" class="adm-btn-sm" data-mark-paid="${esc(p.id)}">Mark paid</button>` : ''}
+          ${p.status === 'pending' ? `<button type="button" class="adm-btn-sm" data-mark-paid="${esc(p.id)}">Approve &amp; unlock group</button>` : ''}
           ${p.status === 'paid' && waLink ? `<a class="adm-btn-sm" href="${esc(waLink)}" target="_blank" rel="noopener">Invite</a>` : ''}
         </td>
       </tr>`;
@@ -901,6 +904,34 @@ document.getElementById('manual-pay-form')?.addEventListener('submit', async (e)
   }
 });
 
+// UPI QR image uploader in Settings
+function setAdminUpiQrPreview(dataUrl) {
+  const hidden = document.getElementById('set-upi-qr-data');
+  const prev = document.getElementById('upi-qr-admin-prev');
+  const clr = document.getElementById('set-upi-qr-clear');
+  if (!hidden || !prev) return;
+  hidden.value = dataUrl || '';
+  if (dataUrl) {
+    prev.innerHTML = `<img src="${esc(dataUrl)}" alt="UPI QR" />`;
+    clr.hidden = false;
+  } else {
+    prev.textContent = 'QR';
+    clr.hidden = true;
+  }
+}
+
+document.getElementById('set-upi-qr-file')?.addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const dataUrl = await compressImageFile(f, 520, 0.86, false);
+  setAdminUpiQrPreview(dataUrl);
+});
+
+document.getElementById('set-upi-qr-clear')?.addEventListener('click', () => {
+  document.getElementById('set-upi-qr-file').value = '';
+  setAdminUpiQrPreview('');
+});
+
 // Save all owner settings
 document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -916,6 +947,9 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
         timings: document.getElementById('set-timings').value,
         whatsapp_number: document.getElementById('wa-setting-input').value,
         whatsapp_group_url: document.getElementById('set-group-url').value,
+        upi_id: document.getElementById('set-upi-id').value,
+        upi_payee_name: document.getElementById('set-upi-name').value,
+        upi_qr_image: document.getElementById('set-upi-qr-data').value,
         sheets_webhook_url: document.getElementById('set-sheets-url').value,
         new_passcode: document.getElementById('set-new-passcode').value,
       }),

@@ -319,6 +319,66 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
   }
 });
 
+// Public UPI payment submission (member enters UTR/ref ID -> owner approves live -> unlocks WhatsApp group!)
+app.post('/api/payments/submit-upi', (req, res) => {
+  const memberName = String(req.body?.member_name || '').trim();
+  const phone = String(req.body?.phone || '').trim();
+  const utr = String(req.body?.utr || '').trim();
+  const planId = String(req.body?.plan_id || 'beginner-strength').trim();
+  const customAmount = Number(req.body?.amount_inr || 0);
+
+  if (!memberName || !phone || !utr) {
+    return res.status(400).json({ error: 'Name, WhatsApp phone, and UPI Transaction / UTR ID are required.' });
+  }
+  if (utr.length < 6) {
+    return res.status(400).json({ error: 'Enter a valid UPI Transaction / UTR reference ID (at least 6 characters).' });
+  }
+
+  const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(planId);
+  const amountInr = Math.round(customAmount > 0 ? customAmount : Number(plan?.price_inr || 0));
+  if (amountInr <= 0) {
+    return res.status(400).json({ error: 'Enter a valid INR amount.' });
+  }
+
+  // Match existing member by phone digits or auto-create a pending member record!
+  const cleanPhone = phone.replace(/\D/g, '');
+  let member = null;
+  if (cleanPhone.length >= 8) {
+    member = db
+      .prepare('SELECT * FROM members')
+      .all()
+      .find((m) => String(m.phone).replace(/\D/g, '').endsWith(cleanPhone.slice(-10)));
+  }
+
+  const now = new Date().toISOString();
+  if (!member) {
+    const memId = makeId('mem');
+    db.prepare(`
+      INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, photo_url, created_at, updated_at)
+      VALUES (?, ?, ?, '', ?, 'trial', 'pending', ?, '', ?, '', ?, ?)
+    `).run(memId, memberName.slice(0, 120), phone.slice(0, 32), plan?.id || planId, now.slice(0, 10), `UPI payer (UTR: ${utr})`, now, now);
+    member = db.prepare('SELECT * FROM members WHERE id = ?').get(memId);
+  }
+
+  const paymentId = makeId('pay');
+  const noteText = `UTR: ${utr} · Phone: ${phone}`;
+  db.prepare(`
+    INSERT INTO payments (id, member_id, member_name, plan_id, plan_name, amount_inr, currency, method, status, stripe_session_id, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'inr', 'upi', 'pending', ?, ?, ?, ?)
+  `).run(paymentId, member.id, memberName.slice(0, 120), plan?.id || '', plan?.name || 'Membership', amountInr, `upi_${utr.slice(0, 40)}`, noteText.slice(0, 300), now, now);
+
+  logActivity(db, 'payment', `UPI submitted: ${memberName} ₹${amountInr.toLocaleString('en-IN')} (UTR ${utr})`);
+  broadcast('payment.updated', { id: paymentId, memberName, amount: amountInr, method: 'upi', status: 'pending' });
+  broadcast('snapshot.refresh', { source: 'upi-submitted', id: paymentId });
+  void syncToGoogleSheets(db, 'Payments', { id: paymentId, member_name: memberName, phone, plan_name: plan?.name || '', amount_inr: amountInr, method: 'upi', status: 'pending', utr });
+
+  res.status(201).json({
+    ok: true,
+    paymentId,
+    url: `/pay.html?payment_id=${paymentId}`,
+  });
+});
+
 // Public payment status lookup for /pay.html (unlocks private WhatsApp group invite ONLY when paid!)
 app.get('/api/payments/lookup/:paymentId', async (req, res) => {
   let payment = db
@@ -800,6 +860,16 @@ app.patch('/api/admin/settings', requireOwner, (req, res) => {
     }
     setSetting(db, 'sheets_webhook_url', url);
     if (!url) setSetting(db, 'sheets_last_status', 'Not connected');
+  }
+
+  if (b.upi_id !== undefined) {
+    setSetting(db, 'upi_id', String(b.upi_id).trim().slice(0, 120));
+  }
+  if (b.upi_payee_name !== undefined) {
+    setSetting(db, 'upi_payee_name', String(b.upi_payee_name).trim().slice(0, 80) || 'Rohit Gym');
+  }
+  if (b.upi_qr_image !== undefined) {
+    setSetting(db, 'upi_qr_image', sanitizeImageData(b.upi_qr_image, 1_200_000));
   }
 
   if (b.new_passcode !== undefined && String(b.new_passcode).trim()) {

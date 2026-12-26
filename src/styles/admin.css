@@ -898,3 +898,73 @@ code {
   object-fit: cover;
   border: 1px solid var(--hairline);
 }
+
+/* ---------------- UPI Payment Tabs & QR Box ---------------- */
+.pay-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--hairline);
+}
+
+.pay-mode-tab {
+  appearance: none;
+  background: var(--bg);
+  color: var(--steel);
+  border: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 12px 10px;
+  cursor: pointer;
+}
+
+.pay-mode-tab.is-active {
+  background: var(--forge);
+  color: #0B0B0C;
+}
+
+.pay-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.upi-qr-box {
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+#upi-qr-canvas,
+#upi-qr-img {
+  width: 210px;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+  background: #F2F0EB;
+  padding: 8px;
+}
+
+.upi-id-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+
+.upi-id-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  color: var(--bone);
+  word-break: break-all;
+}

@@ -166,7 +166,10 @@ export function openDatabase(customPath) {
     city: 'Visakhapatnam',
     timings: '5 AM to 11 AM. 4 PM to 10 PM. Monday to Saturday.',
     whatsapp_number: process.env.WHATSAPP_NUMBER || '917207819299',
-    whatsapp_group_url: process.env.WHATSAPP_GROUP_URL || '',
+    whatsapp_group_url: process.env.WHATSAPP_GROUP_URL || 'https://chat.whatsapp.com/GrVlZzbxg9f1aFuHSPNFRq',
+    upi_id: process.env.UPI_ID || '',
+    upi_payee_name: process.env.UPI_PAYEE_NAME || 'Rohit Gym',
+    upi_qr_image: '',
     sheets_webhook_url: process.env.GOOGLE_SHEETS_WEBHOOK_URL || '',
     sheets_last_sync_at: '',
     sheets_last_status: 'Not connected',
@@ -207,6 +210,9 @@ export function getPublicSettings(db) {
     timings: getSetting(db, 'timings', '5 AM to 11 AM. 4 PM to 10 PM. Monday to Saturday.'),
     whatsappNumber: getSetting(db, 'whatsapp_number', process.env.WHATSAPP_NUMBER || '917207819299'),
     whatsappGroupConfigured: Boolean(getSetting(db, 'whatsapp_group_url', '').trim()),
+    upiId: getSetting(db, 'upi_id', '').trim(),
+    upiPayeeName: getSetting(db, 'upi_payee_name', 'Rohit Gym').trim(),
+    upiQrImage: getSetting(db, 'upi_qr_image', '').trim(),
   };
 }
 

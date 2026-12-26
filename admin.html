@@ -440,7 +440,28 @@
                   <span>WhatsApp Group Invite Link (post-payment auto-join)</span>
                   <input type="url" name="whatsapp_group_url" id="set-group-url" placeholder="https://chat.whatsapp.com/..." />
                 </label>
-                <p class="adm-hint" style="margin:0;">WhatsApp blocks silent force-adding to protect users from spam. After payment is confirmed, members instantly unlock a 1-tap <strong>Join WhatsApp Group</strong> button on their receipt page — and you get a 1-click invite button in every payment &amp; member profile.</p>
+                <div class="field-row">
+                  <label class="field">
+                    <span>UPI ID (for GPay / PhonePe QR)</span>
+                    <input type="text" name="upi_id" id="set-upi-id" placeholder="e.g. rohit@okicici" />
+                  </label>
+                  <label class="field">
+                    <span>UPI Payee Name</span>
+                    <input type="text" name="upi_payee_name" id="set-upi-name" placeholder="Rohit Gym" />
+                  </label>
+                </div>
+                <div class="photo-picker">
+                  <div class="avatar avatar--lg" id="upi-qr-admin-prev">QR</div>
+                  <div class="photo-picker-actions">
+                    <label class="adm-btn-sm" style="cursor:pointer;display:inline-block;">
+                      Upload GPay / PhonePe QR (optional)
+                      <input type="file" id="set-upi-qr-file" accept="image/*" hidden />
+                    </label>
+                    <button type="button" class="adm-btn-sm adm-btn-sm--danger" id="set-upi-qr-clear" hidden>Remove QR</button>
+                  </div>
+                </div>
+                <input type="hidden" id="set-upi-qr-data" />
+                <p class="adm-hint" style="margin:0;">WhatsApp blocks silent force-adding to prevent spam. Once payment is verified, the member's receipt page automatically counts down 3 seconds and opens your group invite link directly (plus a 1-tap button).</p>
                 <label class="field">
                   <span>Google Sheets Webhook URL (live sync)</span>
                   <input type="url" name="sheets_webhook_url" id="set-sheets-url" placeholder="https://script.google.com/macros/s/.../exec" />
