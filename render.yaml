@@ -1,0 +1,39 @@
+databases:
+  - name: rohit-gym-db
+    plan: free
+    databaseName: rohit_gym
+    user: rohit_gym_user
+
+services:
+  - type: web
+    name: rohit-gym
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.14.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rohit-gym-db
+          property: connectionString
+      - key: OWNER_NAME
+        value: Rohit Vooda
+      - key: OWNER_PASSCODE
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: WHATSAPP_NUMBER
+        value: "917207819299"
+      - key: WHATSAPP_GROUP_URL
+        value: https://chat.whatsapp.com/GrVlZzbxg9f1aFuHSPNFRq
+      - key: STRIPE_CURRENCY
+        value: inr
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
