@@ -11,6 +11,7 @@ import {
   setSetting,
   getPublicSettings,
   getSnapshot,
+  getStaffSnapshot,
   logActivity,
   syncToGoogleSheets,
 } from './db.js';
@@ -18,10 +19,11 @@ import {
   hashPasscode,
   verifyPasscode,
   createSessionToken,
+  decodeSessionToken,
+  extractToken,
+  requireAuth,
   requireOwner,
   getOwnerPasscode,
-  parseCookieHeader,
-  verifySessionToken,
 } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -157,6 +159,14 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), (req
 
 // Generous JSON limit for compressed member profile photos & before/after images
 app.use(express.json({ limit: '6mb' }));
+
+// Prevent browsers/proxies from caching live API snapshots on refresh
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 
 // Health & public config (never exposes secrets or private WhatsApp group invite link)
 app.get('/api/health', (_req, res) => {
@@ -425,20 +435,64 @@ app.post('/api/payments/local-confirm/:paymentId', (req, res) => {
   res.json({ ok: true, payment: updated, whatsappGroupUrl: groupUrl });
 });
 
-// ---------------- Owner Auth ----------------
+// ---------------- Multi-Role Auth (Owners & Administration Staff) ----------------
 app.post('/api/auth/login', (req, res) => {
-  const { passcode } = req.body || {};
-  const storedHash = getSetting(db, 'owner_passcode_hash', '');
-  if (!verifyPasscode(passcode, storedHash)) {
-    return res.status(401).json({ error: 'Wrong passcode.' });
+  const username = String(req.body?.username || '').trim().toLowerCase();
+  const passcode = String(req.body?.passcode || req.body?.password || '');
+  const portal = String(req.body?.portal || 'any').toLowerCase();
+
+  let matchedUser = null;
+
+  if (username) {
+    const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    if (!u || !Number(u.active)) {
+      return res.status(401).json({ error: 'Invalid login ID or account disabled.' });
+    }
+    if (!verifyPasscode(passcode, u.password_hash)) {
+      return res.status(401).json({ error: 'Wrong password.' });
+    }
+    matchedUser = u;
+  } else {
+    // Passcode-only convenience login for primary owner
+    const storedHash = getSetting(db, 'owner_passcode_hash', '');
+    if (verifyPasscode(passcode, storedHash)) {
+      matchedUser =
+        db.prepare("SELECT * FROM users WHERE role = 'owner' AND active = 1 ORDER BY created_at ASC LIMIT 1").get() || {
+          id: 'usr_primary_owner',
+          username: 'rohit',
+          full_name: getSetting(db, 'owner_name', 'Rohit Vooda'),
+          role: 'owner',
+        };
+    } else {
+      // Also allow matching any active owner account's password
+      const owners = db.prepare("SELECT * FROM users WHERE role = 'owner' AND active = 1").all();
+      matchedUser = owners.find((o) => verifyPasscode(passcode, o.password_hash)) || null;
+    }
+    if (!matchedUser) {
+      return res.status(401).json({ error: 'Wrong passcode.' });
+    }
   }
-  const token = createSessionToken();
+
+  if (portal === 'owner' && matchedUser.role !== 'owner') {
+    return res.status(403).json({ error: 'This account is Administration Staff. Please sign in at the Staff Portal (/staff.html).' });
+  }
+
+  const token = createSessionToken(matchedUser);
   const isSecure = isVercel || req.headers['x-forwarded-proto'] === 'https' || req.secure;
   res.setHeader(
     'Set-Cookie',
     `hg_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 7}${isSecure ? '; Secure' : ''}`
   );
-  res.json({ ok: true, token });
+  res.json({
+    ok: true,
+    token,
+    user: {
+      id: matchedUser.id,
+      username: matchedUser.username,
+      fullName: matchedUser.full_name,
+      role: matchedUser.role,
+    },
+  });
 });
 
 app.post('/api/auth/logout', (_req, res) => {
@@ -447,15 +501,21 @@ app.post('/api/auth/logout', (_req, res) => {
 });
 
 app.get('/api/auth/status', (req, res) => {
-  const cookies = parseCookieHeader(req.headers.cookie || '');
-  const authHeader = req.headers.authorization || '';
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const ok = verifySessionToken(bearer || cookies.hg_session || '');
-  res.json({ authenticated: ok });
+  const session = decodeSessionToken(extractToken(req));
+  if (!session) return res.json({ authenticated: false, user: null });
+  res.json({
+    authenticated: true,
+    user: {
+      id: session.uid,
+      username: session.username,
+      fullName: session.fullName,
+      role: session.role,
+    },
+  });
 });
 
-// ---------------- Protected Realtime SSE Stream ----------------
-app.get('/api/events', requireOwner, (req, res) => {
+// ---------------- Protected Realtime SSE Stream (Owners & Staff) ----------------
+app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -478,11 +538,23 @@ app.get('/api/events', requireOwner, (req, res) => {
   });
 });
 
-// ---------------- Protected Owner Snapshot ----------------
-app.get('/api/admin/snapshot', requireOwner, (_req, res) => {
+// ---------------- Protected Owner & Staff Snapshots ----------------
+app.get('/api/staff/snapshot', requireAuth, (req, res) => {
+  const snap = getStaffSnapshot(db, req.user.uid);
+  res.json({
+    ...snap,
+    system: {
+      databaseEphemeral: isEphemeral,
+      databaseEngine: isEphemeral ? 'SQLite (/tmp ephemeral)' : 'SQLite (node:sqlite)',
+    },
+  });
+});
+
+app.get('/api/admin/snapshot', requireOwner, (req, res) => {
   const snapshot = getSnapshot(db);
   res.json({
     ...snapshot,
+    currentUser: req.user,
     system: {
       databaseEngine: isEphemeral ? 'SQLite (/tmp ephemeral)' : 'SQLite (node:sqlite)',
       databaseFile: path.basename(dbPath),
@@ -497,6 +569,141 @@ app.get('/api/admin/snapshot', requireOwner, (_req, res) => {
       checkedAt: new Date().toISOString(),
     },
   });
+});
+
+// ---------------- Multi-Owner & Staff Account Management (Owner Only) ----------------
+app.post('/api/admin/users', requireOwner, (req, res) => {
+  const username = String(req.body?.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  const fullName = String(req.body?.full_name || '').trim();
+  const role = req.body?.role === 'owner' ? 'owner' : 'staff';
+  const phone = String(req.body?.phone || '').trim();
+  const password = String(req.body?.password || '');
+  const salaryInr = Math.max(0, Math.round(Number(req.body?.salary_inr || 0)));
+
+  if (!username || username.length < 3) {
+    return res.status(400).json({ error: 'Login ID must be at least 3 characters (letters, numbers, ., _, -).' });
+  }
+  if (!fullName) {
+    return res.status(400).json({ error: 'Full name is required.' });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  const exists = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+  if (exists) {
+    return res.status(409).json({ error: `Login ID "${username}" already exists.` });
+  }
+
+  const id = makeId('usr');
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO users (id, username, full_name, role, phone, password_hash, salary_inr, active, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  `).run(id, username, fullName.slice(0, 100), role, phone.slice(0, 32), hashPasscode(password), salaryInr, req.user.fullName || req.user.username, now, now);
+
+  logActivity(db, 'team', `Created ${role} login: ${fullName} (@${username})`);
+  broadcast('snapshot.refresh', { source: 'user-created', id });
+  const created = db.prepare('SELECT id, username, full_name, role, phone, salary_inr, active, created_by, created_at FROM users WHERE id = ?').get(id);
+  res.status(201).json(created);
+});
+
+app.patch('/api/admin/users/:id', requireOwner, (req, res) => {
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Account not found.' });
+
+  const nextRole = req.body?.role === 'owner' ? 'owner' : req.body?.role === 'staff' ? 'staff' : existing.role;
+  const nextActive = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : existing.active;
+  const fullName = req.body?.full_name !== undefined ? String(req.body.full_name).trim() : existing.full_name;
+  const phone = req.body?.phone !== undefined ? String(req.body.phone).trim() : existing.phone;
+  const salaryInr = req.body?.salary_inr !== undefined ? Math.max(0, Math.round(Number(req.body.salary_inr || 0))) : existing.salary_inr;
+
+  let pwdHash = existing.password_hash;
+  if (req.body?.password && String(req.body.password).trim()) {
+    const np = String(req.body.password).trim();
+    if (np.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    pwdHash = hashPasscode(np);
+  }
+
+  // Prevent locking out the last active owner
+  if (existing.role === 'owner' && (nextRole !== 'owner' || nextActive === 0)) {
+    const activeOwners = db.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'owner' AND active = 1").get().c;
+    if (activeOwners <= 1) {
+      return res.status(400).json({ error: 'Cannot disable or demote the last active owner.' });
+    }
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE users SET full_name = ?, phone = ?, role = ?, salary_inr = ?, active = ?, password_hash = ?, updated_at = ?
+    WHERE id = ?
+  `).run(fullName, phone, nextRole, salaryInr, nextActive, pwdHash, now, existing.id);
+
+  logActivity(db, 'team', `Updated account @${existing.username} (${nextRole})`);
+  broadcast('snapshot.refresh', { source: 'user-updated', id: existing.id });
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/users/:id', requireOwner, (req, res) => {
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Account not found.' });
+  if (existing.id === req.user.uid) {
+    return res.status(400).json({ error: 'You cannot delete the account you are currently signed into.' });
+  }
+  if (existing.role === 'owner') {
+    const activeOwners = db.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'owner' AND active = 1").get().c;
+    if (activeOwners <= 1) {
+      return res.status(400).json({ error: 'Cannot delete the last active owner.' });
+    }
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(existing.id);
+  logActivity(db, 'team', `Removed account @${existing.username}`);
+  broadcast('snapshot.refresh', { source: 'user-deleted', id: existing.id });
+  res.json({ ok: true });
+});
+
+// ---------------- Staff & Owner Salary Payroll (Owner Only) ----------------
+app.post('/api/admin/salaries', requireOwner, (req, res) => {
+  const userId = String(req.body?.user_id || '').trim();
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'Select a valid team member.' });
+
+  const month = String(req.body?.month || new Date().toISOString().slice(0, 7)).slice(0, 7);
+  const amountInr = Math.round(Number(req.body?.amount_inr ?? user.salary_inr ?? 0));
+  const method = ['upi', 'cash', 'bank'].includes(req.body?.method) ? req.body.method : 'upi';
+  const status = ['paid', 'pending'].includes(req.body?.status) ? req.body.status : 'paid';
+  const notes = String(req.body?.notes || '').trim();
+
+  if (amountInr <= 0) {
+    return res.status(400).json({ error: 'Enter a valid salary amount in INR.' });
+  }
+
+  const id = makeId('sal');
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO salaries (id, user_id, user_name, month, amount_inr, method, status, notes, paid_by, paid_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, user.id, user.full_name, month, amountInr, method, status, notes.slice(0, 300), req.user.fullName || req.user.username, now, now);
+
+  const created = db.prepare('SELECT * FROM salaries WHERE id = ?').get(id);
+  logActivity(db, 'salary', `Salary ${status}: ${user.full_name} ₹${amountInr.toLocaleString('en-IN')} (${month})`);
+  broadcast('snapshot.refresh', { source: 'salary-created', id });
+  void syncToGoogleSheets(db, 'Salaries', created);
+  res.status(201).json(created);
+});
+
+app.patch('/api/admin/salaries/:id', requireOwner, (req, res) => {
+  const existing = db.prepare('SELECT * FROM salaries WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Salary record not found.' });
+  const status = ['paid', 'pending'].includes(req.body?.status) ? req.body.status : existing.status;
+  db.prepare('UPDATE salaries SET status = ?, paid_at = ? WHERE id = ?').run(status, new Date().toISOString(), existing.id);
+  broadcast('snapshot.refresh', { source: 'salary-updated', id: existing.id });
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/salaries/:id', requireOwner, (req, res) => {
+  db.prepare('DELETE FROM salaries WHERE id = ?').run(req.params.id);
+  broadcast('snapshot.refresh', { source: 'salary-deleted', id: req.params.id });
+  res.json({ ok: true });
 });
 
 // DB Live Ping & Stats
@@ -564,8 +771,8 @@ app.post('/api/admin/sheets/test', requireOwner, async (_req, res) => {
   res.json({ ok: true, status: getSetting(db, 'sheets_last_status') });
 });
 
-// Members CRUD (with profile photo)
-app.post('/api/admin/members', requireOwner, (req, res) => {
+// Members CRUD (add/edit open to Owners & Administration Staff; delete is Owner-only!)
+app.post('/api/admin/members', requireAuth, (req, res) => {
   const name = String(req.body?.name || '').trim();
   const phone = String(req.body?.phone || '').trim();
   if (!name || !phone) {
@@ -583,18 +790,34 @@ app.post('/api/admin/members', requireOwner, (req, res) => {
   const photoUrl = sanitizeImageData(req.body?.photo_url);
 
   db.prepare(`
-    INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, photo_url, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, name.slice(0, 120), phone.slice(0, 32), email.slice(0, 120), programId, status, paymentStatus, joinDate, expiresAt, notes.slice(0, 500), photoUrl, now, now);
+    INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, photo_url, created_by_id, created_by_name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    name.slice(0, 120),
+    phone.slice(0, 32),
+    email.slice(0, 120),
+    programId,
+    status,
+    paymentStatus,
+    joinDate,
+    expiresAt,
+    notes.slice(0, 500),
+    photoUrl,
+    req.user.uid || '',
+    req.user.fullName || req.user.username || '',
+    now,
+    now
+  );
 
   const member = db.prepare('SELECT * FROM members WHERE id = ?').get(id);
-  logActivity(db, 'member', `Added member: ${member.name} (${member.status})`);
+  logActivity(db, 'member', `${req.user.fullName || req.user.username} added ${member.name} (${member.status})`);
   broadcast('snapshot.refresh', { source: 'member-created', id });
   void syncToGoogleSheets(db, 'Members', { ...member, photo_url: member.photo_url ? '[photo stored]' : '' });
   res.status(201).json(member);
 });
 
-app.patch('/api/admin/members/:id', requireOwner, (req, res) => {
+app.patch('/api/admin/members/:id', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM members WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Member not found.' });
 
@@ -651,8 +874,8 @@ app.delete('/api/admin/members/:id', requireOwner, (req, res) => {
   res.json({ ok: true });
 });
 
-// Trials management
-app.patch('/api/admin/trials/:id', requireOwner, (req, res) => {
+// Trials management (Owners & Administration Staff)
+app.patch('/api/admin/trials/:id', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM trials WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Trial inquiry not found.' });
 
@@ -693,8 +916,8 @@ app.delete('/api/admin/trials/:id', requireOwner, (req, res) => {
   res.json({ ok: true });
 });
 
-// Manual Cash / UPI / Card payment record
-app.post('/api/admin/payments/manual', requireOwner, (req, res) => {
+// Manual Cash / UPI / Card payment record (Owners & Administration Staff)
+app.post('/api/admin/payments/manual', requireAuth, (req, res) => {
   const memberId = String(req.body?.member_id || '').trim();
   const member = memberId ? db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) : null;
   const memberName = member?.name || String(req.body?.member_name || '').trim();
@@ -740,7 +963,7 @@ app.post('/api/admin/payments/manual', requireOwner, (req, res) => {
   res.status(201).json({ ...created, whatsappGroupUrl: status === 'paid' ? groupUrl : '' });
 });
 
-app.patch('/api/admin/payments/:id', requireOwner, (req, res) => {
+app.patch('/api/admin/payments/:id', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Payment not found.' });
   const status = ['paid', 'pending', 'failed', 'refunded'].includes(req.body?.status)
@@ -891,6 +1114,7 @@ app.patch('/api/admin/settings', requireOwner, (req, res) => {
 if (!isVercel && fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/admin', (_req, res) => res.sendFile(path.join(distDir, 'admin.html')));
+  app.get('/staff', (_req, res) => res.sendFile(path.join(distDir, 'staff.html')));
   app.get('/pay', (_req, res) => res.sendFile(path.join(distDir, 'pay.html')));
   app.get('/transformations', (_req, res) => res.sendFile(path.join(distDir, 'transformations.html')));
   app.get('*', (req, res, next) => {

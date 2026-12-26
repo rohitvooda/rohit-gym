@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en" style="background:#0B0B0C;color:#F2F0EB;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0B0C" />
+    <title>Staff Portal — Rohit Gym</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="admin-body">
+    <div id="live-toast" class="live-toast" hidden role="status" aria-live="assertive"></div>
+
+    <!-- Staff / Administration Login -->
+    <div id="staff-login-view" class="login-shell">
+      <div class="login-box">
+        <a href="/" class="back-link">Back to gym site</a>
+        <h1 class="adm-title">Staff Portal</h1>
+        <p class="adm-muted">Administration &amp; front-desk desk portal for managing clients, free trials, and UPI/cash payments.</p>
+        <form id="staff-login-form" class="adm-form">
+          <label class="field">
+            <span>Login ID</span>
+            <input type="text" id="staff-username" required placeholder="Your staff ID" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="staff-password" required placeholder="Enter password" autocomplete="current-password" />
+          </label>
+          <button type="submit" class="btn-forge btn-forge--full">Sign in</button>
+          <p class="adm-error" id="staff-login-error" role="alert"></p>
+          <p class="adm-hint">Owner? <a href="/admin.html" style="color:var(--forge);">Open Owner Console →</a></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- Staff Workspace -->
+    <div id="staff-dashboard" class="adm-shell" hidden>
+      <header class="adm-header">
+        <div class="adm-brand">
+          <a href="/" class="adm-wordmark" id="stf-brand">ROHIT GYM</a>
+          <span class="adm-divider">/</span>
+          <span class="adm-sub" id="stf-user-label">STAFF PORTAL</span>
+        </div>
+        <div class="adm-header-right">
+          <span class="live-dot-wrap" id="stf-live">
+            <span class="live-dot"></span>
+            <span id="stf-live-label">Connecting</span>
+          </span>
+          <a href="/pay.html" class="adm-btn-ghost">Checkout Page</a>
+          <button type="button" id="staff-logout-btn" class="adm-btn-ghost">Sign out</button>
+        </div>
+      </header>
+
+      <main class="adm-main">
+        <div id="stf-eph-warn" class="warn-banner" hidden>
+          <strong>Temporary serverless database detected:</strong> Vercel's <code>/tmp</code> database resets on cold starts. Connect a persistent cloud DB or run locally for permanent records.
+        </div>
+
+        <section class="kpi-row">
+          <div class="kpi">
+            <span class="kpi-label">Clients</span>
+            <span class="kpi-num" id="stf-kpi-members">0</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Active</span>
+            <span class="kpi-num" id="stf-kpi-active">0</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">New Trials</span>
+            <span class="kpi-num" id="stf-kpi-trials">0</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">My Salary / mo</span>
+            <span class="kpi-num" id="stf-kpi-salary">0</span>
+          </div>
+        </section>
+
+        <nav class="adm-tabs" role="tablist">
+          <button type="button" class="adm-tab is-active" data-stab="clients" role="tab">Clients</button>
+          <button type="button" class="adm-tab" data-stab="trials" role="tab">
+            Trial requests <span class="tab-badge" id="stf-trials-badge" hidden>0</span>
+          </button>
+          <button type="button" class="adm-tab" data-stab="payments" role="tab">Payments &amp; UPI</button>
+          <button type="button" class="adm-tab" data-stab="profile" role="tab">My Salary &amp; Profile</button>
+        </nav>
+
+        <!-- Clients -->
+        <section class="stab-panel" id="stab-clients">
+          <div class="panel-grid">
+            <form id="stf-member-form" class="adm-card">
+              <h2 class="adm-section-title" id="stf-form-title">Add client</h2>
+              <input type="hidden" name="id" />
+              <input type="hidden" name="photo_url" id="stf-photo-data" />
+              <div class="photo-picker">
+                <div class="avatar avatar--lg" id="stf-photo-prev">CL</div>
+                <div class="photo-picker-actions">
+                  <label class="adm-btn-sm" style="cursor:pointer;display:inline-block;">
+                    Upload photo
+                    <input type="file" id="stf-photo-file" accept="image/*" hidden />
+                  </label>
+                  <button type="button" class="adm-btn-sm adm-btn-sm--danger" id="stf-photo-clear" hidden>Remove</button>
+                </div>
+              </div>
+              <label class="field">
+                <span>Full name</span>
+                <input type="text" name="name" required placeholder="Client name" />
+              </label>
+              <label class="field">
+                <span>Phone (WhatsApp)</span>
+                <input type="tel" name="phone" required placeholder="91XXXXXXXXXX" />
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Program</span>
+                  <select name="program_id" id="stf-program-sel"></select>
+                </label>
+                <label class="field">
+                  <span>Status</span>
+                  <select name="status">
+                    <option value="trial">Trial</option>
+                    <option value="active">Active</option>
+                    <option value="paused">Paused</option>
+                  </select>
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Payment</span>
+                  <select name="payment_status">
+                    <option value="pending">Pending</option>
+                    <option value="paid">Paid</option>
+                    <option value="due">Due</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Join date</span>
+                  <input type="date" name="join_date" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Notes</span>
+                <input type="text" name="notes" placeholder="Morning batch, form notes" />
+              </label>
+              <div class="btn-row">
+                <button type="submit" class="btn-forge" id="stf-save-btn">Add client</button>
+                <button type="button" class="adm-btn-ghost" id="stf-cancel-btn" hidden>Cancel</button>
+              </div>
+              <p class="adm-feedback" id="stf-member-fb"></p>
+            </form>
+
+            <div class="adm-card adm-card--wide">
+              <div class="list-head">
+                <h2 class="adm-section-title">Client directory</h2>
+                <input type="search" id="stf-search" class="adm-search" placeholder="Search name or phone..." />
+              </div>
+              <div class="table-wrap">
+                <table class="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Client</th>
+                      <th>Phone</th>
+                      <th>Program</th>
+                      <th>Status</th>
+                      <th>Payment</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stf-members-tbody">
+                    <tr><td colspan="6" class="empty-cell">No clients yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Trials -->
+        <section class="stab-panel" id="stab-trials" hidden>
+          <div class="adm-card">
+            <h2 class="adm-section-title">Incoming free trials</h2>
+            <div class="table-wrap">
+              <table class="adm-table">
+                <thead>
+                  <tr>
+                    <th>Booked</th>
+                    <th>Name</th>
+                    <th>Phone</th>
+                    <th>Program</th>
+                    <th>Window</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="stf-trials-tbody">
+                  <tr><td colspan="7" class="empty-cell">No trial requests yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Payments -->
+        <section class="stab-panel" id="stab-payments" hidden>
+          <div class="panel-grid">
+            <form id="stf-pay-form" class="adm-card">
+              <h2 class="adm-section-title">Record Cash / UPI payment</h2>
+              <label class="field">
+                <span>Client</span>
+                <select name="member_id" id="stf-pay-member"></select>
+              </label>
+              <label class="field">
+                <span>Or payer name</span>
+                <input type="text" name="member_name" placeholder="Walk-in name" />
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Amount (INR)</span>
+                  <input type="number" name="amount_inr" min="1" step="1" required placeholder="1300" />
+                </label>
+                <label class="field">
+                  <span>Method</span>
+                  <select name="method">
+                    <option value="upi">UPI</option>
+                    <option value="cash">Cash</option>
+                    <option value="card">Card</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span>UTR / Note</span>
+                <input type="text" name="notes" placeholder="UTR or receipt note" />
+              </label>
+              <button type="submit" class="btn-forge btn-forge--full">Log as paid</button>
+              <p class="adm-feedback" id="stf-pay-fb"></p>
+            </form>
+
+            <div class="adm-card adm-card--wide">
+              <h2 class="adm-section-title">Recent payments &amp; UPI UTRs</h2>
+              <div class="table-wrap">
+                <table class="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Client</th>
+                      <th>Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stf-payments-tbody">
+                    <tr><td colspan="6" class="empty-cell">No payments yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- My Profile & Salary -->
+        <section class="stab-panel" id="stab-profile" hidden>
+          <div class="panel-grid">
+            <div class="adm-card">
+              <h2 class="adm-section-title">My profile</h2>
+              <div class="pay-details" id="stf-me-details"></div>
+            </div>
+            <div class="adm-card adm-card--wide">
+              <h2 class="adm-section-title">My salary history</h2>
+              <div class="table-wrap">
+                <table class="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Month</th>
+                      <th>Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stf-salaries-tbody">
+                    <tr><td colspan="5" class="empty-cell">No salary payouts recorded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/staff.js"></script>
+  </body>
+</html>

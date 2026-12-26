@@ -23,12 +23,16 @@
         <p class="adm-muted">Owner: Rohit Vooda. Real-time trials, members, photos, transformations, sheets &amp; Stripe payments.</p>
         <form id="login-form" class="adm-form">
           <label class="field">
-            <span>Owner passcode</span>
+            <span>Owner Login ID (optional for primary owner)</span>
+            <input type="text" id="username-input" placeholder="e.g. rohit" autocomplete="username" />
+          </label>
+          <label class="field">
+            <span>Owner passcode / password</span>
             <input type="password" id="passcode-input" required placeholder="Enter passcode" autocomplete="current-password" />
           </label>
-          <button type="submit" class="btn-forge btn-forge--full">Sign in</button>
+          <button type="submit" class="btn-forge btn-forge--full">Sign in to Owner Portal</button>
           <p class="adm-error" id="login-error" role="alert"></p>
-          <p class="adm-hint">Use your owner passcode (changeable inside Settings once signed in).</p>
+          <p class="adm-hint">Administration staff? <a href="/staff.html" style="color:var(--forge);">Open Staff Portal →</a></p>
         </form>
       </div>
     </div>
@@ -45,6 +49,7 @@
             <span class="live-dot"></span>
             <span id="sse-label">Connecting</span>
           </span>
+          <a href="/staff.html" class="adm-btn-ghost">Staff Portal</a>
           <a href="/transformations.html" class="adm-btn-ghost">Transformations</a>
           <a href="/" class="adm-btn-ghost">View 3D site</a>
           <button type="button" id="logout-btn" class="adm-btn-ghost">Sign out</button>
@@ -101,12 +106,17 @@
         </section>
 
         <!-- Navigation Tabs -->
+        <div id="ephemeral-warning" class="warn-banner" hidden>
+          <strong>Temporary serverless database detected:</strong> You are running on Vercel's ephemeral <code>/tmp</code> storage, which resets on cold starts/redeploys. Run locally (<code>npm start</code>) or connect a persistent cloud database (Supabase / Neon / Turso) so members never erase on refresh.
+        </div>
+
         <nav class="adm-tabs" role="tablist">
           <button type="button" class="adm-tab is-active" data-tab="members" role="tab">Members</button>
           <button type="button" class="adm-tab" data-tab="trials" role="tab">
             Trial requests <span class="tab-badge" id="trials-badge" hidden>0</span>
           </button>
           <button type="button" class="adm-tab" data-tab="payments" role="tab">Stripe &amp; Payments</button>
+          <button type="button" class="adm-tab" data-tab="team" role="tab">Team &amp; Salaries</button>
           <button type="button" class="adm-tab" data-tab="transformations" role="tab">Transformations</button>
           <button type="button" class="adm-tab" data-tab="plans" role="tab">Database, Sheets &amp; Settings</button>
         </nav>
@@ -338,6 +348,143 @@
                     <tr><td colspan="7" class="empty-cell">No payments recorded yet.</td></tr>
                   </tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: TEAM & SALARIES (Multi-Owner + Administration Staff + Payroll) -->
+        <section class="tab-panel" id="tab-team" hidden>
+          <div class="panel-grid">
+            <div class="adm-stack">
+              <form id="user-create-form" class="adm-card">
+                <h2 class="adm-section-title">Create Owner / Staff login</h2>
+                <p class="adm-muted" style="margin:0;">Owners access everything at <code>/admin.html</code>. Administration staff sign in at <a href="/staff.html" style="color:var(--forge);">/staff.html</a> to add clients and handle trials — they see only their own salary.</p>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Full name</span>
+                    <input type="text" name="full_name" required placeholder="Sai Kumar" />
+                  </label>
+                  <label class="field">
+                    <span>Login ID</span>
+                    <input type="text" name="username" required minlength="3" placeholder="saikumar" />
+                  </label>
+                </div>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Role</span>
+                    <select name="role">
+                      <option value="staff">Administration Staff</option>
+                      <option value="owner">Co-Owner (full access)</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Monthly salary (INR)</span>
+                    <input type="number" name="salary_inr" min="0" step="1" value="0" />
+                  </label>
+                </div>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Phone</span>
+                    <input type="tel" name="phone" placeholder="91XXXXXXXXXX" />
+                  </label>
+                  <label class="field">
+                    <span>Password (min 6)</span>
+                    <input type="password" name="password" required minlength="6" placeholder="Set login password" />
+                  </label>
+                </div>
+                <button type="submit" class="btn-forge btn-forge--full">Create login ID</button>
+                <p class="adm-feedback" id="user-feedback"></p>
+              </form>
+
+              <form id="salary-form" class="adm-card">
+                <h2 class="adm-section-title">Pay / record salary</h2>
+                <label class="field">
+                  <span>Team member</span>
+                  <select name="user_id" id="salary-user-select" required></select>
+                </label>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Month</span>
+                    <input type="month" name="month" id="salary-month-input" required />
+                  </label>
+                  <label class="field">
+                    <span>Amount (INR)</span>
+                    <input type="number" name="amount_inr" id="salary-amount-input" min="1" step="1" required placeholder="15000" />
+                  </label>
+                </div>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Method</span>
+                    <select name="method">
+                      <option value="upi">UPI</option>
+                      <option value="cash">Cash</option>
+                      <option value="bank">Bank transfer</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Status</span>
+                    <select name="status">
+                      <option value="paid">Paid</option>
+                      <option value="pending">Pending</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Notes</span>
+                  <input type="text" name="notes" placeholder="December salary, bonus, etc." />
+                </label>
+                <button type="submit" class="btn-forge btn-forge--full">Record salary</button>
+                <p class="adm-feedback" id="salary-feedback"></p>
+              </form>
+            </div>
+
+            <div class="adm-stack">
+              <div class="adm-card">
+                <div class="list-head">
+                  <h2 class="adm-section-title">Owners &amp; Administration team</h2>
+                  <span class="adm-muted" id="team-counts" style="margin:0;">—</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="adm-table">
+                    <thead>
+                      <tr>
+                        <th>Name / Login ID</th>
+                        <th>Role</th>
+                        <th>Salary/mo</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody id="users-tbody">
+                      <tr><td colspan="5" class="empty-cell">Loading team accounts...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="adm-card">
+                <div class="list-head">
+                  <h2 class="adm-section-title">Salary ledger</h2>
+                  <span class="adm-muted" id="salary-month-total" style="margin:0;">—</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="adm-table">
+                    <thead>
+                      <tr>
+                        <th>Month</th>
+                        <th>Team member</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="salaries-tbody">
+                      <tr><td colspan="6" class="empty-cell">No salary payments recorded yet.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

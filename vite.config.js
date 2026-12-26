@@ -11,6 +11,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         admin: resolve(__dirname, 'admin.html'),
+        staff: resolve(__dirname, 'staff.html'),
         pay: resolve(__dirname, 'pay.html'),
         transformations: resolve(__dirname, 'transformations.html'),
       },

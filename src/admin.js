@@ -7,6 +7,9 @@ const state = {
   payments: [],
   transformations: [],
   activity: [],
+  users: [],
+  salaries: [],
+  currentUser: null,
   stats: {},
   settings: {},
   system: {},
@@ -160,8 +163,10 @@ async function api(url, opts = {}) {
 async function checkAuth() {
   try {
     const res = await api('/api/auth/status');
-    if (res.authenticated) showDashboard();
-    else {
+    if (res.authenticated && res.user?.role === 'owner') showDashboard();
+    else if (res.authenticated && res.user?.role === 'staff') {
+      window.location.href = '/staff.html';
+    } else {
       loginView.hidden = false;
       dashboardView.hidden = true;
     }
@@ -255,6 +260,9 @@ async function loadSnapshot() {
       payments: data.payments || [],
       transformations: data.transformations || [],
       activity: data.activity || [],
+      users: data.users || [],
+      salaries: data.salaries || [],
+      currentUser: data.currentUser || null,
       stats: data.stats || {},
       settings: data.settings || {},
       system: data.system || {},
@@ -273,6 +281,9 @@ function renderAll() {
   document.getElementById('adm-brand-name').textContent = (state.settings.gymName || 'Rohit Gym').toUpperCase();
 
   // System strip
+  const ephWarn = document.getElementById('ephemeral-warning');
+  if (ephWarn) ephWarn.hidden = !state.system.databaseEphemeral;
+
   document.getElementById('sys-db').textContent = state.system.databaseEphemeral
     ? 'SQLite /tmp (ephemeral on Vercel)'
     : `${state.system.databaseEngine || 'SQLite'} · Connected`;
@@ -352,6 +363,7 @@ function renderAll() {
   renderMembers();
   renderTrials();
   renderPayments();
+  renderTeamAndSalaries();
   renderTransformations();
   renderPlans();
 }
@@ -384,6 +396,7 @@ function renderMembers() {
             <div>
               <strong>${esc(m.name)}</strong>
               ${m.notes ? `<div class="cell-sub">${esc(m.notes)}</div>` : ''}
+              ${m.created_by_name ? `<div class="cell-sub">Added by ${esc(m.created_by_name)}</div>` : ''}
             </div>
           </div>
         </td>
@@ -585,6 +598,140 @@ function renderPayments() {
   });
 }
 
+function renderTeamAndSalaries() {
+  const countsEl = document.getElementById('team-counts');
+  if (countsEl) {
+    countsEl.textContent = `${state.stats.totalOwners || 0} owner(s) · ${state.stats.totalStaff || 0} active staff`;
+  }
+
+  const sel = document.getElementById('salary-user-select');
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = state.users
+      .map((u) => `<option value="${esc(u.id)}" data-sal="${esc(u.salary_inr)}">${esc(u.full_name)} (@${esc(u.username)} · ${esc(u.role)})</option>`)
+      .join('');
+    if (prev && state.users.some((u) => u.id === prev)) sel.value = prev;
+  }
+
+  const mInp = document.getElementById('salary-month-input');
+  if (mInp && !mInp.value) mInp.value = new Date().toISOString().slice(0, 7);
+
+  const uTbody = document.getElementById('users-tbody');
+  if (uTbody) {
+    uTbody.innerHTML = state.users.length
+      ? state.users
+          .map(
+            (u) => `
+          <tr>
+            <td><strong>${esc(u.full_name)}</strong><div class="cell-sub">@${esc(u.username)}${u.phone ? ` · ${esc(u.phone)}` : ''}</div></td>
+            <td><span class="badge ${u.role === 'owner' ? 'badge--warn' : 'badge--ok'}">${esc(u.role)}</span></td>
+            <td>₹${formatInr(u.salary_inr)}</td>
+            <td><span class="badge ${Number(u.active) ? 'badge--ok' : 'badge--bad'}">${Number(u.active) ? 'active' : 'disabled'}</span></td>
+            <td class="actions-cell">
+              <button type="button" class="adm-btn-sm" data-edit-sal="${esc(u.id)}" data-cur-sal="${esc(u.salary_inr)}">Salary</button>
+              <button type="button" class="adm-btn-sm" data-reset-pwd="${esc(u.id)}">Reset pwd</button>
+              <button type="button" class="adm-btn-sm" data-toggle-user="${esc(u.id)}" data-act="${Number(u.active) ? '0' : '1'}">${Number(u.active) ? 'Disable' : 'Enable'}</button>
+              ${state.currentUser?.uid !== u.id ? `<button type="button" class="adm-btn-sm adm-btn-sm--danger" data-del-user="${esc(u.id)}">Remove</button>` : ''}
+            </td>
+          </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5" class="empty-cell">No accounts yet.</td></tr>';
+
+    uTbody.querySelectorAll('[data-edit-sal]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const val = prompt('Set monthly salary (INR):', btn.dataset.curSal || '0');
+        if (val === null) return;
+        await api(`/api/admin/users/${btn.dataset.editSal}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ salary_inr: Number(val) }),
+        }).catch((err) => showToast(err.message));
+        loadSnapshot();
+      });
+    });
+    uTbody.querySelectorAll('[data-reset-pwd]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const np = prompt('Enter new password (min 6 characters):');
+        if (!np) return;
+        try {
+          await api(`/api/admin/users/${btn.dataset.resetPwd}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ password: np }),
+          });
+          showToast('Password updated.');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+    uTbody.querySelectorAll('[data-toggle-user]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/users/${btn.dataset.toggleUser}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ active: btn.dataset.act === '1' }),
+          });
+          loadSnapshot();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+    uTbody.querySelectorAll('[data-del-user]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Remove this login account?')) return;
+        try {
+          await api(`/api/admin/users/${btn.dataset.delUser}`, { method: 'DELETE' });
+          loadSnapshot();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  const totalEl = document.getElementById('salary-month-total');
+  if (totalEl) totalEl.textContent = `Paid this month: ₹${formatInr(state.stats.monthlySalaryPaidInr || 0)}`;
+
+  const sTbody = document.getElementById('salaries-tbody');
+  if (sTbody) {
+    sTbody.innerHTML = state.salaries.length
+      ? state.salaries
+          .map(
+            (s) => `
+          <tr>
+            <td>${esc(s.month)}</td>
+            <td><strong>${esc(s.user_name)}</strong>${s.notes ? `<div class="cell-sub">${esc(s.notes)}</div>` : ''}</td>
+            <td>₹${formatInr(s.amount_inr)}</td>
+            <td style="text-transform:uppercase;">${esc(s.method)}</td>
+            <td><span class="${badgeClass(s.status)}">${esc(s.status)}</span></td>
+            <td class="actions-cell">
+              ${s.status === 'pending' ? `<button type="button" class="adm-btn-sm" data-pay-sal="${esc(s.id)}">Mark paid</button>` : ''}
+              <button type="button" class="adm-btn-sm adm-btn-sm--danger" data-del-sal="${esc(s.id)}">Delete</button>
+            </td>
+          </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="6" class="empty-cell">No salary payments recorded yet.</td></tr>';
+
+    sTbody.querySelectorAll('[data-pay-sal]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/admin/salaries/${btn.dataset.paySal}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'paid' }),
+        });
+        loadSnapshot();
+      });
+    });
+    sTbody.querySelectorAll('[data-del-sal]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/admin/salaries/${btn.dataset.delSal}`, { method: 'DELETE' });
+        loadSnapshot();
+      });
+    });
+  }
+}
+
 function renderTransformations() {
   const container = document.getElementById('admin-trf-list');
   if (!state.transformations.length) {
@@ -687,11 +834,78 @@ loginForm?.addEventListener('submit', async (e) => {
   try {
     await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ passcode: document.getElementById('passcode-input').value }),
+      body: JSON.stringify({
+        username: document.getElementById('username-input')?.value || '',
+        passcode: document.getElementById('passcode-input').value,
+        portal: 'owner',
+      }),
     });
     showDashboard();
   } catch (err) {
     loginError.textContent = err.message;
+  }
+});
+
+// Create Owner / Staff Account
+document.getElementById('user-create-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fb = document.getElementById('user-feedback');
+  fb.classList.remove('is-error');
+  const fd = new FormData(e.target);
+  try {
+    const u = await api('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: fd.get('full_name'),
+        username: fd.get('username'),
+        role: fd.get('role'),
+        phone: fd.get('phone'),
+        salary_inr: Number(fd.get('salary_inr') || 0),
+        password: fd.get('password'),
+      }),
+    });
+    fb.textContent = `Created ${u.role} login: @${u.username}`;
+    showToast(`Login ID @${u.username} ready for ${u.role === 'owner' ? '/admin.html' : '/staff.html'}`);
+    e.target.reset();
+    loadSnapshot();
+  } catch (err) {
+    fb.classList.add('is-error');
+    fb.textContent = err.message;
+  }
+});
+
+// Auto-fill salary amount when selecting team member
+document.getElementById('salary-user-select')?.addEventListener('change', (e) => {
+  const sal = Number(e.target.selectedOptions[0]?.dataset.sal || 0);
+  const inp = document.getElementById('salary-amount-input');
+  if (sal > 0 && inp) inp.value = String(sal);
+});
+
+// Record Salary Payout
+document.getElementById('salary-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fb = document.getElementById('salary-feedback');
+  fb.classList.remove('is-error');
+  const fd = new FormData(e.target);
+  try {
+    await api('/api/admin/salaries', {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: fd.get('user_id'),
+        month: fd.get('month'),
+        amount_inr: Number(fd.get('amount_inr') || 0),
+        method: fd.get('method'),
+        status: fd.get('status'),
+        notes: fd.get('notes'),
+      }),
+    });
+    fb.textContent = 'Salary recorded in payroll ledger.';
+    showToast('Salary entry saved.');
+    e.target.elements.notes.value = '';
+    loadSnapshot();
+  } catch (err) {
+    fb.classList.add('is-error');
+    fb.textContent = err.message;
   }
 });
 

@@ -156,6 +156,81 @@ async function run() {
     const upiPaid = await (await fetch(`${BASE}/api/payments/lookup/${upi.paymentId}`)).json();
     assert.equal(upiPaid.whatsappGroupUrl, 'https://chat.whatsapp.com/TestInviteCode123');
     console.log('✓ UPI submission -> owner approval -> WhatsApp group unlock OK');
+
+    // Multi-owner + Administration Staff RBAC & Salary payroll test
+    const staffCreate = await fetch(`${BASE}/api/admin/users`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        full_name: 'Sai Desk',
+        username: 'saidesk',
+        role: 'staff',
+        salary_inr: 15000,
+        password: 'staffpassword1',
+      }),
+    });
+    assert.equal(staffCreate.status, 201);
+    const staffUser = await staffCreate.json();
+
+    const salRes = await fetch(`${BASE}/api/admin/salaries`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        user_id: staffUser.id,
+        month: '2026-12',
+        amount_inr: 15000,
+        method: 'upi',
+        status: 'paid',
+      }),
+    });
+    assert.equal(salRes.status, 201);
+
+    // Sign in as staff
+    const staffLogin = await (await fetch(`${BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'saidesk', password: 'staffpassword1', portal: 'staff' }),
+    })).json();
+    const staffHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${staffLogin.token}` };
+
+    // Staff CAN view own snapshot & own salary, CANNOT access owner snapshot or create users (403!)
+    const staffSnap = await (await fetch(`${BASE}/api/staff/snapshot`, { headers: staffHeaders })).json();
+    assert.equal(staffSnap.mySalaries.length, 1);
+    assert.equal((await fetch(`${BASE}/api/admin/snapshot`, { headers: staffHeaders })).status, 403);
+    assert.equal((await fetch(`${BASE}/api/admin/users`, { method: 'POST', headers: staffHeaders, body: '{}' })).status, 403);
+
+    // Staff CAN add a client and it records created_by_name!
+    const scRes = await fetch(`${BASE}/api/admin/members`, {
+      method: 'POST',
+      headers: staffHeaders,
+      body: JSON.stringify({ name: 'Staff Added Client', phone: '919800001111', program_id: 'beginner-strength' }),
+    });
+    assert.equal(scRes.status, 201);
+    const sc = await scRes.json();
+    assert.equal(sc.created_by_name, 'Sai Desk');
+    // Staff CANNOT delete member (403!)
+    assert.equal((await fetch(`${BASE}/api/admin/members/${sc.id}`, { method: 'DELETE', headers: staffHeaders })).status, 403);
+    console.log('✓ Multi-role RBAC (Owner vs Staff portal) & Salary payroll OK');
+
+    // Create second owner account
+    const coRes = await fetch(`${BASE}/api/admin/users`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        full_name: 'Co Owner',
+        username: 'coowner',
+        role: 'owner',
+        password: 'coownerpassword1',
+      }),
+    });
+    assert.equal(coRes.status, 201);
+    const coLogin = await fetch(`${BASE}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'coowner', password: 'coownerpassword1', portal: 'owner' }),
+    });
+    assert.equal(coLogin.status, 200);
+    console.log('✓ Multi-owner login OK');
   } finally {
     srv.kill();
     await new Promise((r) => setTimeout(r, 250));

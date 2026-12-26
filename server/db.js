@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hashPasscode, getOwnerPasscode } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -28,6 +29,7 @@ export function openDatabase(customPath) {
   const db = new DatabaseSync(dbPath);
 
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = FULL;');
   db.exec('PRAGMA foreign_keys = ON;');
 
   db.exec(`
@@ -114,11 +116,41 @@ export function openDatabase(customPath) {
       message TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'staff',
+      phone TEXT DEFAULT '',
+      password_hash TEXT NOT NULL,
+      salary_inr INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS salaries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      month TEXT NOT NULL,
+      amount_inr INTEGER NOT NULL,
+      method TEXT NOT NULL DEFAULT 'upi',
+      status TEXT NOT NULL DEFAULT 'paid',
+      notes TEXT DEFAULT '',
+      paid_by TEXT DEFAULT '',
+      paid_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing databases
   ensureColumn(db, 'members', 'photo_url', "TEXT DEFAULT ''");
   ensureColumn(db, 'members', 'whatsapp_group_invited_at', "TEXT DEFAULT ''");
+  ensureColumn(db, 'members', 'created_by_id', "TEXT DEFAULT ''");
+  ensureColumn(db, 'members', 'created_by_name', "TEXT DEFAULT ''");
   ensureColumn(db, 'payments', 'whatsapp_group_invited_at', "TEXT DEFAULT ''");
 
   const now = new Date().toISOString();
@@ -180,6 +212,25 @@ export function openDatabase(customPath) {
   );
   for (const [key, val] of Object.entries(defaults)) {
     insertSetting.run(key, String(val), now);
+  }
+
+  // Seed default primary Owner user account (only when users table is empty)
+  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+  if (userCount === 0) {
+    const existingHash = getSetting(db, 'owner_passcode_hash', '');
+    const pwdHash = existingHash || hashPasscode(getOwnerPasscode());
+    db.prepare(`
+      INSERT INTO users (id, username, full_name, role, phone, password_hash, salary_inr, active, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, 'owner', ?, ?, 0, 1, 'system', ?, ?)
+    `).run(
+      'usr_primary_owner',
+      'rohit',
+      getSetting(db, 'owner_name', process.env.OWNER_NAME || 'Rohit Vooda'),
+      getSetting(db, 'whatsapp_number', process.env.WHATSAPP_NUMBER || '917207819299'),
+      pwdHash,
+      now,
+      now
+    );
   }
 
   return { db, dbPath, isEphemeral: isVercel && !process.env.DATABASE_PATH };
@@ -291,7 +342,16 @@ export function getSnapshot(db) {
     .prepare('SELECT * FROM transformations ORDER BY sort_order ASC, created_at DESC')
     .all();
   const activity = db.prepare('SELECT * FROM activity_log ORDER BY created_at DESC LIMIT 40').all();
+  const users = db
+    .prepare('SELECT id, username, full_name, role, phone, salary_inr, active, created_by, created_at, updated_at FROM users ORDER BY role ASC, created_at ASC')
+    .all();
+  const salaries = db.prepare('SELECT * FROM salaries ORDER BY created_at DESC LIMIT 200').all();
   const settings = getOwnerSettings(db);
+
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const monthlySalaryPaidInr = salaries
+    .filter((s) => s.month === currentMonth && s.status === 'paid')
+    .reduce((acc, s) => acc + Number(s.amount_inr || 0), 0);
 
   const stats = {
     totalMembers: members.length,
@@ -304,6 +364,9 @@ export function getSnapshot(db) {
       .reduce((acc, p) => acc + Number(p.amount_inr || 0), 0),
     pendingPayments: payments.filter((p) => p.status === 'pending').length,
     publishedTransformations: transformations.filter((t) => Number(t.published) === 1).length,
+    totalStaff: users.filter((u) => u.role === 'staff' && Number(u.active) === 1).length,
+    totalOwners: users.filter((u) => u.role === 'owner' && Number(u.active) === 1).length,
+    monthlySalaryPaidInr,
   };
 
   return {
@@ -313,8 +376,41 @@ export function getSnapshot(db) {
     payments,
     transformations,
     activity,
+    users,
+    salaries,
     stats,
     settings,
     whatsappNumber: settings.whatsappNumber,
+  };
+}
+
+export function getStaffSnapshot(db, userId) {
+  const plans = db.prepare('SELECT id, name, description, duration_days, price_inr FROM plans WHERE active = 1 ORDER BY sort_order ASC').all();
+  const members = db.prepare('SELECT * FROM members ORDER BY created_at DESC').all();
+  const trials = db.prepare('SELECT * FROM trials ORDER BY created_at DESC').all();
+  const payments = db.prepare('SELECT id, member_id, member_name, plan_name, amount_inr, method, status, notes, created_at FROM payments ORDER BY created_at DESC LIMIT 120').all();
+  const me = db
+    .prepare('SELECT id, username, full_name, role, phone, salary_inr, active, created_at FROM users WHERE id = ?')
+    .get(userId) || null;
+  const mySalaries = db
+    .prepare('SELECT id, month, amount_inr, method, status, notes, paid_at FROM salaries WHERE user_id = ? ORDER BY month DESC, created_at DESC')
+    .all(userId);
+  const pub = getPublicSettings(db);
+  const groupUrl = getSetting(db, 'whatsapp_group_url', '').trim();
+
+  return {
+    plans,
+    members,
+    trials,
+    payments,
+    me,
+    mySalaries,
+    settings: { ...pub, whatsappGroupUrl: groupUrl },
+    stats: {
+      totalMembers: members.length,
+      activeMembers: members.filter((m) => m.status === 'active').length,
+      newTrials: trials.filter((t) => t.status === 'new').length,
+      pendingPayments: payments.filter((p) => p.status === 'pending').length,
+    },
   };
 }

@@ -5,6 +5,7 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/staff", "destination": "/staff.html" },
     { "source": "/pay", "destination": "/pay.html" },
     { "source": "/transformations", "destination": "/transformations.html" }
   ],
