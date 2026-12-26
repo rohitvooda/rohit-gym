@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" style="background:#0B0B0C;color:#F2F0EB;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0B0C" />
+    <title>Payments — Rohit Gym</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="admin-body">
+    <header class="adm-header">
+      <div class="adm-brand">
+        <a href="/" class="adm-wordmark">ROHIT GYM</a>
+        <span class="adm-divider">/</span>
+        <span class="adm-sub">PAYMENTS</span>
+      </div>
+      <div class="adm-header-right">
+        <a href="/" class="adm-btn-ghost">Back to gym</a>
+      </div>
+    </header>
+
+    <main class="pay-shell">
+      <div id="pay-status-card" class="adm-card" hidden>
+        <h1 class="adm-title" id="pay-status-heading">Payment status</h1>
+        <div id="pay-status-body" class="pay-details"></div>
+        <button type="button" id="local-confirm-btn" class="btn-forge" hidden>
+          Simulate test payment confirmation
+        </button>
+        <p class="adm-muted" id="pay-status-note"></p>
+      </div>
+
+      <div id="pay-create-card" class="adm-card">
+        <h1 class="adm-title">Membership Checkout</h1>
+        <p class="adm-muted" id="pay-mode-banner">Checking Stripe connection...</p>
+        <form id="self-pay-form" class="adm-form">
+          <label class="field">
+            <span>Full name</span>
+            <input type="text" name="member_name" required placeholder="Your name" />
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Program</span>
+              <select name="plan_id" id="self-plan-select"></select>
+            </label>
+            <label class="field">
+              <span>Amount (INR)</span>
+              <input type="number" name="amount_inr" min="1" step="1" required placeholder="Confirm with coach" />
+            </label>
+          </div>
+          <button type="submit" class="btn-forge btn-forge--full">Proceed to Stripe Checkout</button>
+          <p class="adm-feedback" id="self-pay-feedback"></p>
+        </form>
+      </div>
+    </main>
+
+    <script type="module" src="/src/pay.js"></script>
+  </body>
+</html>

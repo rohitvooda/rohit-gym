@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en" style="background:#0B0B0C;color:#F2F0EB;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B0B0C" />
+    <title>Rohit Gym — Strength Training in Visakhapatnam</title>
+    <meta
+      name="description"
+      content="Ukku laanti body. Oka roju lo raadu. Strength training in Visakhapatnam. First session free."
+    />
+    <meta property="og:title" content="Rohit Gym — Strength Training in Visakhapatnam" />
+    <meta property="og:description" content="Ukku laanti body. Oka roju lo raadu. First session free." />
+    <meta property="og:type" content="website" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #0B0B0C;
+        color: #F2F0EB;
+      }
+      #loader {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        background: #0B0B0C;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Real-time 3D Gym Stage -->
+    <canvas id="scene-canvas" aria-hidden="true"></canvas>
+
+    <!-- Subtle cinematic vignette + readability scrim (no glassmorphism) -->
+    <div class="stage-scrim" aria-hidden="true"></div>
+    <div class="stage-grain" aria-hidden="true"></div>
+
+    <!-- Loading Curtain: barbell loads plate by plate with REAL percentage -->
+    <div id="loader" role="status" aria-live="polite" aria-label="Loading 3D gym">
+      <div class="loader-inner">
+        <div class="loader-brand">ROHIT GYM</div>
+        <div class="loader-bar-stage" aria-hidden="true">
+          <div class="loader-bar-sleeve loader-bar-sleeve--left">
+            <span class="loader-plate" data-plate="3"></span>
+            <span class="loader-plate" data-plate="2"></span>
+            <span class="loader-plate" data-plate="1"></span>
+            <span class="loader-plate" data-plate="0"></span>
+          </div>
+          <div class="loader-shaft"></div>
+          <div class="loader-bar-sleeve loader-bar-sleeve--right">
+            <span class="loader-plate" data-plate="0"></span>
+            <span class="loader-plate" data-plate="1"></span>
+            <span class="loader-plate" data-plate="2"></span>
+            <span class="loader-plate" data-plate="3"></span>
+          </div>
+        </div>
+        <div class="loader-meta">
+          <span class="loader-label" id="loader-status">Loading steel</span>
+          <span class="loader-pct" id="loader-pct">0%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fixed Minimal Chrome -->
+    <header class="hud-top">
+      <a class="wordmark" href="#stop-door" aria-label="Rohit Gym home">
+        <span class="wordmark-bar" aria-hidden="true"></span>
+        <span>ROHIT GYM</span>
+      </a>
+      <div class="hud-actions">
+        <button
+          id="sound-toggle"
+          class="sound-btn"
+          type="button"
+          aria-pressed="false"
+          aria-label="Toggle gym sound"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4z" />
+            <path class="sound-wave" d="M16.5 8.5a5 5 0 0 1 0 7" />
+            <path class="sound-wave" d="M19 6a8.5 8.5 0 0 1 0 12" />
+            <line class="sound-mute" x1="16" y1="9" x2="21" y2="15" />
+            <line class="sound-mute" x1="21" y1="9" x2="16" y2="15" />
+          </svg>
+          <span id="sound-label">Sound off</span>
+        </button>
+        <a
+          class="btn-forge btn-forge--compact js-whatsapp"
+          href="https://wa.me/917207819299"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Book a free trial
+        </a>
+      </div>
+    </header>
+
+    <!-- Thin Kilo Progress Rail (20 KG -> 180 KG, never percent) -->
+    <aside class="kilo-rail" aria-label="Barbell load progress">
+      <div class="kilo-readout"><span id="kilo-value">20</span><span class="kilo-unit"> KG</span></div>
+      <div class="kilo-track">
+        <div class="kilo-fill" id="kilo-fill"></div>
+      </div>
+      <div class="kilo-cap">180</div>
+    </aside>
+
+    <!-- Continuous Scroll Narrative: One Lift, Five Stops -->
+    <main id="experience">
+      <!-- STOP 1: THE DOOR -->
+      <section class="stop stop--door" id="stop-door" data-stop="0" aria-label="Entrance">
+        <div class="stop-content stop-content--door">
+          <div class="stop-index" aria-hidden="true">01</div>
+          <h1 class="display-xl reveal-group">
+            <span class="line-mask"><span class="line-inner">Ukku laanti body.</span></span>
+            <span class="line-mask"><span class="line-inner">Oka roju lo raadu.</span></span>
+          </h1>
+          <p class="lead reveal-line">Strength training in Visakhapatnam. First session free.</p>
+          <div class="cta-row reveal-line">
+            <a
+              class="btn-forge js-whatsapp"
+              href="https://wa.me/917207819299"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Book a free trial
+            </a>
+            <button type="button" class="link-quiet" id="open-trial-drawer">
+              Or save your slot
+            </button>
+          </div>
+          <div class="scroll-cue reveal-line" aria-hidden="true">
+            <span class="scroll-cue-line"></span>
+            <span>Scroll to lift</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- STOP 2: THE STEEL -->
+      <section class="stop stop--steel" id="stop-steel" data-stop="1" aria-label="Philosophy">
+        <div class="stop-content">
+          <div class="stop-index" aria-hidden="true">02</div>
+          <h2 class="display-lg reveal-group">
+            <span class="line-mask"><span class="line-inner">No mirror selfies.</span></span>
+            <span class="line-mask"><span class="line-inner">No shortcuts.</span></span>
+            <span class="line-mask"><span class="line-inner">Just steel, a coach and a plan.</span></span>
+          </h2>
+        </div>
+      </section>
+
+      <!-- STOP 3: THE RACK (Programs one at a time, NOT three identical cards) -->
+      <section class="stop stop--rack" id="stop-rack" data-stop="2" aria-label="Programs">
+        <div class="rack-beat" data-program="0">
+          <div class="stop-content">
+            <div class="stop-index" aria-hidden="true">03 / I</div>
+            <h2 class="display-md reveal-group">
+              <span class="line-mask"><span class="line-inner">Beginner Strength.</span></span>
+            </h2>
+            <p class="body-lg reveal-line">8 weeks. Learn the squat, the press and the deadlift, safely.</p>
+          </div>
+        </div>
+
+        <div class="rack-beat" data-program="1">
+          <div class="stop-content">
+            <div class="stop-index" aria-hidden="true">03 / II</div>
+            <h2 class="display-md reveal-group">
+              <span class="line-mask"><span class="line-inner">Powerlifting.</span></span>
+            </h2>
+            <p class="body-lg reveal-line">Three lifts. Get honestly strong at them.</p>
+          </div>
+        </div>
+
+        <div class="rack-beat" data-program="2">
+          <div class="stop-content">
+            <div class="stop-index" aria-hidden="true">03 / III</div>
+            <h2 class="display-md reveal-group">
+              <span class="line-mask"><span class="line-inner">Fat Loss with Weights.</span></span>
+            </h2>
+            <p class="body-lg reveal-line">Keep the muscle, lose the rest.</p>
+          </div>
+        </div>
+
+        <div class="rack-beat rack-beat--details" data-program="3">
+          <div class="stop-content stop-content--split">
+            <div class="detail-block reveal-line">
+              <div class="detail-rule" aria-hidden="true"></div>
+              <p class="detail-text">
+                1. Come for a free trial. 2. A coach checks your form. 3. You leave with a plan.
+              </p>
+            </div>
+            <div class="detail-block reveal-line">
+              <div class="detail-rule" aria-hidden="true"></div>
+              <p class="detail-text">
+                5 AM to 11 AM. 4 PM to 10 PM. Monday to Saturday.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STOP 4: THE FIRE -->
+      <section class="stop stop--fire" id="stop-fire" data-stop="3" aria-label="The forge">
+        <div class="stop-content">
+          <div class="stop-index" aria-hidden="true">04</div>
+          <h2 class="display-xl reveal-group">
+            <span class="line-mask"><span class="line-inner">Steel is made in fire.</span></span>
+          </h2>
+        </div>
+      </section>
+
+      <!-- STOP 5: THE LIFT -->
+      <section class="stop stop--lift" id="stop-lift" data-stop="4" aria-label="Final call">
+        <div class="stop-content stop-content--lift">
+          <div class="stop-index" aria-hidden="true">05</div>
+          <h2 class="display-xl reveal-group">
+            <span class="line-mask"><span class="line-inner">Your turn.</span></span>
+          </h2>
+          <div class="cta-row reveal-line">
+            <a
+              class="btn-forge btn-forge--lg js-whatsapp"
+              href="https://wa.me/917207819299"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Book a free trial
+            </a>
+          </div>
+        </div>
+
+        <footer class="site-footer">
+          <p class="footer-copy">Rohit Gym, Visakhapatnam.</p>
+          <nav class="footer-links" aria-label="Gym operations">
+            <a href="/admin.html">Owner</a>
+            <a href="/pay.html">Payments</a>
+          </nav>
+        </footer>
+      </section>
+    </main>
+
+    <!-- Minimal Free-Trial Slot Drawer (saves directly to SQLite + pushes live to Owner Console) -->
+    <div id="trial-drawer" class="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-backdrop" data-close-drawer></div>
+      <div class="drawer-panel">
+        <div class="drawer-head">
+          <h3 id="drawer-title" class="display-sm">Book a free trial</h3>
+          <button type="button" class="drawer-close" data-close-drawer aria-label="Close">Close</button>
+        </div>
+        <form id="trial-form" class="drawer-form" novalidate>
+          <label class="field">
+            <span>Name</span>
+            <input type="text" name="name" required autocomplete="name" placeholder="Your full name" />
+          </label>
+          <label class="field">
+            <span>Phone (WhatsApp)</span>
+            <input type="tel" name="phone" required autocomplete="tel" placeholder="+91 90000 00000" />
+          </label>
+          <label class="field">
+            <span>Program</span>
+            <select name="program_id">
+              <option value="beginner-strength">Beginner Strength</option>
+              <option value="powerlifting">Powerlifting</option>
+              <option value="fat-loss-weights">Fat Loss with Weights</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Session window</span>
+            <select name="preferred_slot">
+              <option value="Morning (5 AM - 11 AM)">Morning (5 AM - 11 AM)</option>
+              <option value="Evening (4 PM - 10 PM)">Evening (4 PM - 10 PM)</option>
+            </select>
+          </label>
+          <button type="submit" class="btn-forge btn-forge--full" id="trial-submit">
+            Save slot &amp; open WhatsApp
+          </button>
+          <p class="drawer-status" id="trial-status" role="status"></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- Reduced Motion Fallback Message (subtle, accessible) -->
+    <div id="motion-notice" class="sr-only" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
