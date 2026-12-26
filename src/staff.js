@@ -11,6 +11,7 @@ const state = {
   system: {},
   stats: {},
   search: '',
+  token: sessionStorage.getItem('hg_staff_token') || '',
   eventSource: null,
   pollTimer: null,
   knownTrialIds: new Set(),
@@ -70,9 +71,10 @@ function compressImage(file) {
 }
 
 async function api(url, opts = {}) {
+  const authHeader = state.token ? { Authorization: `Bearer ${state.token}` } : {};
   const res = await fetch(url, {
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...authHeader, ...(opts.headers || {}) },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
@@ -157,7 +159,9 @@ async function load() {
 
 function render() {
   document.getElementById('stf-brand').textContent = (state.settings.gymName || 'Rohit Gym').toUpperCase();
-  document.getElementById('stf-user-label').textContent = state.me ? `${state.me.full_name} · ${state.me.role.toUpperCase()}` : 'STAFF PORTAL';
+  document.getElementById('stf-user-label').textContent = state.me
+    ? `${state.me.full_name} (@${state.me.username} · ${state.me.role.toUpperCase()})`
+    : 'STAFF PORTAL';
   document.getElementById('stf-eph-warn').hidden = !state.system.databaseEphemeral;
 
   document.getElementById('stf-kpi-members').textContent = String(state.stats.totalMembers || 0);
@@ -348,7 +352,7 @@ document.getElementById('staff-login-form')?.addEventListener('submit', async (e
   e.preventDefault();
   loginErr.textContent = '';
   try {
-    await api('/api/auth/login', {
+    const res = await api('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         username: document.getElementById('staff-username').value,
@@ -356,6 +360,10 @@ document.getElementById('staff-login-form')?.addEventListener('submit', async (e
         portal: 'staff',
       }),
     });
+    if (res.token) {
+      state.token = res.token;
+      sessionStorage.setItem('hg_staff_token', res.token);
+    }
     showDash();
   } catch (err) {
     loginErr.textContent = err.message;
@@ -364,6 +372,8 @@ document.getElementById('staff-login-form')?.addEventListener('submit', async (e
 
 document.getElementById('staff-logout-btn')?.addEventListener('click', async () => {
   await api('/api/auth/logout', { method: 'POST' });
+  state.token = '';
+  sessionStorage.removeItem('hg_staff_token');
   state.eventSource?.close();
   clearInterval(state.pollTimer);
   loginView.hidden = false;
