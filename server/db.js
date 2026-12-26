@@ -219,9 +219,9 @@ function createPgStore(pgUrl) {
   let initPromise = null;
 
   const store = {
-    engine: 'PostgreSQL (Persistent Cloud)',
+    engine: isLocal ? 'PostgreSQL (Local PC)' : 'PostgreSQL (Persistent Cloud)',
     dialect: 'postgres',
-    dbPath: 'cloud-postgres',
+    dbPath: isLocal ? 'localhost-postgres' : 'cloud-postgres',
     isEphemeral: false,
     async all(sql, params = []) {
       await store.ready();

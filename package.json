@@ -12,7 +12,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/index.js",
-    "assets": "node scripts/download-assets.mjs"
+    "assets": "node scripts/download-assets.mjs",
+    "db:setup-local": "node scripts/setup-local-postgres.mjs"
   },
   "dependencies": {
     "@vercel/functions": "^4.0.8",
