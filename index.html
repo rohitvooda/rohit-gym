@@ -80,6 +80,14 @@
         <span class="wordmark-bar" aria-hidden="true"></span>
         <span>ROHIT GYM</span>
       </a>
+
+      <nav class="hud-nav" aria-label="Primary navigation">
+        <a href="/transformations.html" class="hud-link">Transformations</a>
+        <a href="/pay.html" class="hud-link">Payments</a>
+        <a href="/staff.html" class="hud-link">Staff</a>
+        <a href="/admin.html" class="hud-link hud-link--owner">Owner Login</a>
+      </nav>
+
       <div class="hud-actions">
         <button
           id="sound-toggle"
@@ -97,6 +105,16 @@
           </svg>
           <span id="sound-label">Sound off</span>
         </button>
+        <button
+          type="button"
+          class="menu-btn"
+          id="mobile-menu-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-nav"
+          aria-label="Open menu"
+        >
+          Menu
+        </button>
         <a
           class="btn-forge btn-forge--compact js-whatsapp"
           href="https://wa.me/917207819299"
@@ -107,6 +125,17 @@
         </a>
       </div>
     </header>
+
+    <!-- Mobile Navigation Panel -->
+    <nav id="mobile-nav" class="mobile-nav" hidden aria-label="Mobile navigation">
+      <a href="/transformations.html" class="mobile-nav-link">Transformations</a>
+      <a href="/pay.html" class="mobile-nav-link">Payments (UPI &amp; Card)</a>
+      <a href="/staff.html" class="mobile-nav-link">Staff Portal</a>
+      <a href="/admin.html" class="mobile-nav-link mobile-nav-link--accent">Owner Login</a>
+      <a href="https://wa.me/917207819299" target="_blank" rel="noopener noreferrer" class="btn-forge btn-forge--full js-whatsapp" style="margin-top:8px;">
+        Book a free trial
+      </a>
+    </nav>
 
     <!-- Thin Kilo Progress Rail (20 KG -> 180 KG, never percent) -->
     <aside class="kilo-rail" aria-label="Barbell load progress">

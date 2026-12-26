@@ -237,6 +237,102 @@ body.is-loading {
   pointer-events: auto;
 }
 
+.hud-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(18px, 2.2vw, 32px);
+}
+
+.hud-link {
+  position: relative;
+  text-decoration: none;
+  color: rgba(242, 240, 235, 0.72);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 6px 0;
+  white-space: nowrap;
+  transition: color 0.2s ease;
+}
+
+.hud-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--forge);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.22s var(--ease-heavy);
+}
+
+.hud-link:hover {
+  color: var(--bone);
+}
+
+.hud-link:hover::after {
+  transform: scaleX(1);
+}
+
+.hud-link--owner {
+  color: var(--bone);
+  border-bottom: 1px solid rgba(242, 240, 235, 0.28);
+}
+
+.menu-btn {
+  display: none;
+  appearance: none;
+  background: rgba(11, 11, 12, 0.65);
+  border: 1px solid var(--hairline);
+  color: var(--bone);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 8px 11px;
+  cursor: pointer;
+}
+
+.mobile-nav[hidden] {
+  display: none !important;
+}
+
+.mobile-nav {
+  position: fixed;
+  top: 60px;
+  left: 16px;
+  right: 16px;
+  z-index: 45;
+  background: #0F1013;
+  border: 1px solid rgba(242, 240, 235, 0.16);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.7);
+}
+
+.mobile-nav-link {
+  text-decoration: none;
+  color: var(--bone);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 12px 4px;
+  border-bottom: 1px solid rgba(242, 240, 235, 0.08);
+}
+
+.mobile-nav-link--accent {
+  color: var(--forge);
+}
+
 .wordmark {
   display: inline-flex;
   align-items: center;
@@ -849,10 +945,42 @@ body.is-loading {
   min-height: 20px;
 }
 
+@media (max-width: 1040px) {
+  .hud-nav {
+    gap: 16px;
+  }
+  .hud-link {
+    font-size: 13px;
+    letter-spacing: 0.12em;
+  }
+}
+
+@media (max-width: 860px) {
+  .hud-nav {
+    display: none;
+  }
+  .menu-btn {
+    display: inline-flex;
+    align-items: center;
+  }
+  #sound-label {
+    display: none;
+  }
+}
+
 /* ---------------- Mobile Framing (390px designed on purpose) ---------------- */
 @media (max-width: 720px) {
   :root {
     --pad-x: 20px;
+  }
+
+  .hud-nav {
+    display: none;
+  }
+
+  .menu-btn {
+    display: inline-flex;
+    align-items: center;
   }
 
   .hud-top {

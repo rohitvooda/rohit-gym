@@ -94,6 +94,23 @@ soundBtn?.addEventListener('click', async () => {
   if (soundLabel) soundLabel.textContent = on ? 'Sound on' : 'Sound off';
 });
 
+// Mobile navigation dropdown toggle
+const mobileMenuBtn = document.getElementById('mobile-menu-toggle');
+const mobileNav = document.getElementById('mobile-nav');
+mobileMenuBtn?.addEventListener('click', () => {
+  const open = mobileNav.hidden;
+  mobileNav.hidden = !open;
+  mobileMenuBtn.setAttribute('aria-expanded', String(open));
+  mobileMenuBtn.textContent = open ? 'Close' : 'Menu';
+});
+mobileNav?.querySelectorAll('a').forEach((link) => {
+  link.addEventListener('click', () => {
+    mobileNav.hidden = true;
+    mobileMenuBtn?.setAttribute('aria-expanded', 'false');
+    if (mobileMenuBtn) mobileMenuBtn.textContent = 'Menu';
+  });
+});
+
 // Subtle kilo progress rail: 20 KG -> 180 KG (in 20kg steps/continuous feel, never percent)
 const kiloValueEl = document.getElementById('kilo-value');
 const kiloFillEl = document.getElementById('kilo-fill');
