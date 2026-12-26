@@ -15,10 +15,12 @@
     "assets": "node scripts/download-assets.mjs"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.8",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "gsap": "^3.12.7",
     "lenis": "^1.1.20",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "stripe": "^17.7.0",
     "three": "^0.172.0"
