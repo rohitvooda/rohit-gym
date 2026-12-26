@@ -12,6 +12,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         admin: resolve(__dirname, 'admin.html'),
         pay: resolve(__dirname, 'pay.html'),
+        transformations: resolve(__dirname, 'transformations.html'),
       },
       output: {
         manualChunks(id) {

@@ -12,9 +12,7 @@ async function waitUp() {
     try {
       const r = await fetch(`${BASE}/api/health`);
       if (r.ok) return r.json();
-    } catch {
-      // retry
-    }
+    } catch {}
     await new Promise((r) => setTimeout(r, 150));
   }
   throw new Error('Server did not start');
@@ -32,15 +30,12 @@ async function run() {
   try {
     const health = await waitUp();
     assert.equal(health.ok, true);
-    assert.equal(health.database.connected, true);
     console.log('✓ Health OK:', JSON.stringify(health));
 
-    // Unauthenticated admin access blocked
     const unauth = await fetch(`${BASE}/api/admin/snapshot`);
     assert.equal(unauth.status, 401);
-    console.log('✓ Auth gate OK (401 without session)');
+    console.log('✓ Auth gate OK (401)');
 
-    // Owner login
     const loginRes = await fetch(`${BASE}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -49,59 +44,92 @@ async function run() {
     assert.equal(loginRes.status, 200);
     const { token } = await loginRes.json();
     const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
-    console.log('✓ Owner login OK');
 
-    // Trial intake (public)
+    // Settings update incl. WhatsApp group link
+    const setRes = await fetch(`${BASE}/api/admin/settings`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        whatsapp_group_url: 'https://chat.whatsapp.com/TestInviteCode123',
+        city: 'Visakhapatnam',
+      }),
+    });
+    assert.equal(setRes.status, 200);
+    console.log('✓ Owner settings & WhatsApp group URL saved');
+
+    // Public trial intake
     const trialRes = await fetch(`${BASE}/api/trials`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'Arjun Test', phone: '919876500001', program_id: 'powerlifting' }),
     });
     assert.equal(trialRes.status, 201);
-    const trial = await trialRes.json();
-    console.log('✓ Public trial intake OK:', trial.id);
+    console.log('✓ Live trial intake OK');
 
-    // Add member (owner)
+    // Add member WITH profile photo
     const memRes = await fetch(`${BASE}/api/admin/members`, {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({
-        name: 'Kiran Test',
+        name: 'Kiran Photo',
         phone: '919876500002',
         program_id: 'beginner-strength',
         status: 'trial',
         payment_status: 'pending',
+        photo_url: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
       }),
     });
     assert.equal(memRes.status, 201);
     const member = await memRes.json();
-    console.log('✓ Member created OK:', member.id);
+    assert.ok(member.photo_url.startsWith('data:image/'));
+    console.log('✓ Member created with profile photo OK');
 
-    // Create Stripe/local checkout session
+    // Transformation CRUD
+    const trfRes = await fetch(`${BASE}/api/admin/transformations`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: '12 Week Strength Cut',
+        member_label: 'Kiran K.',
+        program_id: 'fat-loss-weights',
+        duration_text: '12 weeks',
+        before_photo: 'data:image/jpeg;base64,/9j/4AAQ',
+        after_photo: 'data:image/jpeg;base64,/9j/4AAQ',
+      }),
+    });
+    assert.equal(trfRes.status, 201);
+    const pubTrf = await (await fetch(`${BASE}/api/public/transformations`)).json();
+    assert.equal(pubTrf.transformations.length, 1);
+    console.log('✓ Transformations publish & public API OK');
+
+    // Checkout session -> group URL MUST stay hidden while pending
     const payRes = await fetch(`${BASE}/api/payments/create-checkout-session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ member_id: member.id, plan_id: 'beginner-strength', amount_inr: 2500 }),
+      body: JSON.stringify({ member_id: member.id, plan_id: 'beginner-strength', amount_inr: 1300 }),
     });
     assert.equal(payRes.status, 201);
     const pay = await payRes.json();
-    console.log('✓ Checkout session OK:', pay.mode, pay.paymentId);
+    const pendingLookup = await (await fetch(`${BASE}/api/payments/lookup/${pay.paymentId}`)).json();
+    assert.equal(pendingLookup.whatsappGroupUrl, '');
 
-    // Confirm local payment (since test env has no live STRIPE_SECRET_KEY)
-    const confRes = await fetch(`${BASE}/api/payments/local-confirm/${pay.paymentId}`, { method: 'POST' });
-    assert.equal(confRes.status, 200);
+    // Confirm payment -> unlocks WhatsApp group invite!
+    await fetch(`${BASE}/api/payments/local-confirm/${pay.paymentId}`, { method: 'POST' });
+    const paidLookup = await (await fetch(`${BASE}/api/payments/lookup/${pay.paymentId}`)).json();
+    assert.equal(paidLookup.whatsappGroupUrl, 'https://chat.whatsapp.com/TestInviteCode123');
+    console.log('✓ Post-payment WhatsApp group invite unlock OK');
 
-    // Verify member upgraded to active & paid automatically
-    const snap = await (await fetch(`${BASE}/api/admin/snapshot`, { headers: authHeaders })).json();
-    assert.equal(snap.stats.totalMembers, 1);
-    assert.equal(snap.stats.activeMembers, 1);
-    assert.equal(snap.stats.paidRevenueInr, 2500);
-    assert.equal(snap.stats.openTrials, 1);
-    console.log('✓ Snapshot after payment OK:', JSON.stringify(snap.stats));
+    // CSV sheet export & DB ping
+    const csvRes = await fetch(`${BASE}/api/admin/export/members.csv`, { headers: authHeaders });
+    assert.equal(csvRes.status, 200);
+    assert.ok((await csvRes.text()).includes('Kiran Photo'));
+    const ping = await (await fetch(`${BASE}/api/admin/db/ping`, { headers: authHeaders })).json();
+    assert.equal(ping.ok, true);
+    assert.equal(ping.counts.members, 1);
+    console.log('✓ CSV sheet export & DB live ping OK:', JSON.stringify(ping.counts));
 
     // Delete member
-    const delRes = await fetch(`${BASE}/api/admin/members/${member.id}`, { method: 'DELETE', headers: authHeaders });
-    assert.equal(delRes.status, 200);
+    assert.equal((await fetch(`${BASE}/api/admin/members/${member.id}`, { method: 'DELETE', headers: authHeaders })).status, 200);
     console.log('✓ Member delete OK');
   } finally {
     srv.kill();

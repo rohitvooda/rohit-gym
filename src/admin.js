@@ -5,12 +5,20 @@ const state = {
   members: [],
   trials: [],
   payments: [],
+  transformations: [],
+  activity: [],
   stats: {},
+  settings: {},
   system: {},
   whatsappNumber: '',
   search: '',
+  trialFilter: 'all',
   eventSource: null,
   pollTimer: null,
+  knownTrialIds: new Set(),
+  firstLoadDone: false,
+  trfBeforeData: '',
+  trfAfterData: '',
 };
 
 const loginView = document.getElementById('login-view');
@@ -19,6 +27,7 @@ const loginForm = document.getElementById('login-form');
 const loginError = document.getElementById('login-error');
 const sseIndicator = document.getElementById('sse-indicator');
 const sseLabel = document.getElementById('sse-label');
+const liveToast = document.getElementById('live-toast');
 
 function esc(str) {
   return String(str ?? '')
@@ -33,6 +42,11 @@ function formatInr(n) {
   return Number(n || 0).toLocaleString('en-IN');
 }
 
+function initials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'RG';
+}
+
 function planName(id) {
   return state.plans.find((p) => p.id === id)?.name || id || '—';
 }
@@ -41,6 +55,95 @@ function badgeClass(status) {
   if (['active', 'paid', 'converted', 'completed'].includes(status)) return 'badge badge--ok';
   if (['trial', 'pending', 'new', 'contacted', 'paused'].includes(status)) return 'badge badge--warn';
   return 'badge badge--bad';
+}
+
+function formatTimeShort(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+  return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function buildGroupInviteWhatsApp(phone, name) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const groupUrl = state.settings.whatsappGroupUrl || '';
+  const gymName = state.settings.gymName || 'Rohit Gym';
+  const msg = groupUrl
+    ? `Hi ${name || ''}, welcome to ${gymName}! Your membership is active. Join our official WhatsApp group here: ${groupUrl}`
+    : `Hi ${name || ''}, welcome to ${gymName}! Your membership is confirmed.`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`;
+}
+
+let toastTimer = null;
+function showToast(text) {
+  if (!liveToast) return;
+  liveToast.textContent = text;
+  liveToast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (liveToast.hidden = true), 5200);
+}
+
+function playAlertChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+    g.gain.setValueAtTime(0.08, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // autoplay may block audio until user clicks once
+  }
+}
+
+/**
+ * Compresses any uploaded image client-side into a crisp JPEG data URL
+ * so photos save fast to SQLite & work everywhere with zero external S3 keys.
+ */
+function compressImageFile(file, maxSize = 280, quality = 0.82, squareCrop = false) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let sx = 0, sy = 0, sw = img.width, sh = img.height;
+        let dw = img.width, dh = img.height;
+
+        if (squareCrop) {
+          const minSide = Math.min(img.width, img.height);
+          sx = (img.width - minSide) / 2;
+          sy = (img.height - minSide) / 2;
+          sw = minSide;
+          sh = minSide;
+          dw = maxSize;
+          dh = maxSize;
+        } else {
+          const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+          dw = Math.round(img.width * scale);
+          dh = Math.round(img.height * scale);
+        }
+
+        canvas.width = dw;
+        canvas.height = dh;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 async function api(url, opts = {}) {
@@ -57,9 +160,8 @@ async function api(url, opts = {}) {
 async function checkAuth() {
   try {
     const res = await api('/api/auth/status');
-    if (res.authenticated) {
-      showDashboard();
-    } else {
+    if (res.authenticated) showDashboard();
+    else {
       loginView.hidden = false;
       dashboardView.hidden = true;
     }
@@ -82,7 +184,7 @@ function startPollingFallback() {
   sseLabel.textContent = 'Live (sync)';
   state.pollTimer = setInterval(() => {
     if (!document.hidden && !dashboardView.hidden) loadSnapshot();
-  }, 4000);
+  }, 3500);
 }
 
 function stopPollingFallback() {
@@ -93,9 +195,7 @@ function stopPollingFallback() {
 }
 
 function connectRealtime() {
-  if (state.eventSource) {
-    state.eventSource.close();
-  }
+  if (state.eventSource) state.eventSource.close();
   const es = new EventSource('/api/events', { withCredentials: true });
   state.eventSource = es;
 
@@ -105,12 +205,28 @@ function connectRealtime() {
     sseLabel.textContent = 'Live';
   });
 
-  es.addEventListener('trial.created', () => loadSnapshot());
-  es.addEventListener('payment.updated', () => loadSnapshot());
+  es.addEventListener('trial.created', (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      const t = msg.payload;
+      showToast(`New free trial: ${t.name} (${t.phone})`);
+      playAlertChime();
+    } catch {}
+    loadSnapshot();
+  });
+
+  es.addEventListener('payment.updated', (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      showToast(`Payment received: ${msg.payload.memberName} (₹${formatInr(msg.payload.amount)})`);
+      playAlertChime();
+    } catch {}
+    loadSnapshot();
+  });
+
   es.addEventListener('snapshot.refresh', () => loadSnapshot());
 
   es.onerror = () => {
-    // On serverless hosts (e.g. Vercel), fall back cleanly to 4s live polling
     startPollingFallback();
   };
 }
@@ -118,12 +234,29 @@ function connectRealtime() {
 async function loadSnapshot() {
   try {
     const data = await api('/api/admin/snapshot');
+    const incomingTrials = data.trials || [];
+
+    // Detect brand new trials even under polling fallback
+    if (state.firstLoadDone) {
+      for (const t of incomingTrials) {
+        if (!state.knownTrialIds.has(t.id) && t.status === 'new') {
+          showToast(`New free trial: ${t.name} (${t.phone})`);
+          playAlertChime();
+        }
+      }
+    }
+    state.knownTrialIds = new Set(incomingTrials.map((t) => t.id));
+    state.firstLoadDone = true;
+
     Object.assign(state, {
       plans: data.plans || [],
       members: data.members || [],
-      trials: data.trials || [],
+      trials: incomingTrials,
       payments: data.payments || [],
+      transformations: data.transformations || [],
+      activity: data.activity || [],
       stats: data.stats || {},
+      settings: data.settings || {},
       system: data.system || {},
       whatsappNumber: data.whatsappNumber || '',
     });
@@ -137,28 +270,55 @@ async function loadSnapshot() {
 }
 
 function renderAll() {
+  document.getElementById('adm-brand-name').textContent = (state.settings.gymName || 'Rohit Gym').toUpperCase();
+
   // System strip
   document.getElementById('sys-db').textContent = state.system.databaseEphemeral
-    ? 'SQLite /tmp (add cloud DB for permanent storage)'
-    : `${state.system.databaseEngine || 'SQLite'} · ${state.system.databaseFile || ''}`;
+    ? 'SQLite /tmp (ephemeral on Vercel)'
+    : `${state.system.databaseEngine || 'SQLite'} · Connected`;
   document.getElementById('sys-stripe').textContent = state.system.stripeConfigured
     ? `Connected (${state.system.stripeMode?.toUpperCase()})`
-    : 'Local ledger (add STRIPE_SECRET_KEY in .env)';
-  document.getElementById('sys-rt').textContent = `SSE · ${state.system.realtimeClients ?? 0} client(s)`;
-  document.getElementById('sys-wa').textContent = state.whatsappNumber || '—';
+    : 'Local ledger (add Stripe key)';
+  document.getElementById('sys-sheets').textContent = state.settings.sheetsWebhookUrl
+    ? state.settings.sheetsLastStatus || 'Configured'
+    : 'CSV ready (add webhook for auto-sync)';
+  document.getElementById('sys-group').textContent = state.settings.whatsappGroupUrl
+    ? 'Invite link active'
+    : 'Add group link in Settings';
 
   const stripeNote = document.getElementById('stripe-mode-note');
   if (stripeNote) {
     stripeNote.textContent = state.system.stripeConfigured
-      ? `Live Stripe SDK connected (${state.system.stripeMode} mode). Links open hosted Stripe Checkout.`
-      : 'Running in local test-ledger mode until STRIPE_SECRET_KEY is added in .env. Links still save to SQLite and open a test confirmation page.';
+      ? `Live Stripe SDK connected (${state.system.stripeMode}). Paid members automatically unlock the WhatsApp group invite.`
+      : 'Local test-ledger mode until STRIPE_SECRET_KEY is added in .env. Confirming a payment still tests real-time DB sync and WhatsApp group unlock.';
   }
 
   // KPIs
   document.getElementById('kpi-members').textContent = String(state.stats.totalMembers ?? 0);
   document.getElementById('kpi-active').textContent = String(state.stats.activeMembers ?? 0);
-  document.getElementById('kpi-trials').textContent = String(state.stats.openTrials ?? 0);
+  document.getElementById('kpi-trials').textContent = String(state.stats.newTrials ?? 0);
   document.getElementById('kpi-revenue').textContent = formatInr(state.stats.paidRevenueInr ?? 0);
+
+  // Trials badge
+  const badge = document.getElementById('trials-badge');
+  const newCount = Number(state.stats.newTrials || 0);
+  if (badge) {
+    badge.hidden = newCount <= 0;
+    badge.textContent = String(newCount);
+  }
+
+  // Live Activity Feed
+  const actEl = document.getElementById('activity-list');
+  if (actEl) {
+    if (!state.activity.length) {
+      actEl.innerHTML = `<span class="adm-muted" style="margin:0;">No activity yet. Live trials, members, and payments appear here immediately.</span>`;
+    } else {
+      actEl.innerHTML = state.activity
+        .slice(0, 4)
+        .map((a) => `<span class="activity-pill"><strong>${esc(a.type)}</strong> ${esc(a.message)}</span>`)
+        .join('');
+    }
+  }
 
   // Dropdowns
   const planOptions = state.plans
@@ -173,15 +333,31 @@ function renderAll() {
   document.getElementById('stripe-member-select').innerHTML = memberOptions;
   document.getElementById('manual-member-select').innerHTML = memberOptions;
 
-  const waInput = document.getElementById('wa-setting-input');
-  if (waInput && document.activeElement !== waInput) {
-    waInput.value = state.whatsappNumber;
-  }
+  // Populate settings inputs only if user isn't actively typing inside them
+  const bindVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && document.activeElement !== el) el.value = val || '';
+  };
+  bindVal('set-gym-name', state.settings.gymName);
+  bindVal('set-owner-name', state.settings.ownerName);
+  bindVal('set-city', state.settings.city);
+  bindVal('set-timings', state.settings.timings);
+  bindVal('wa-setting-input', state.settings.whatsappNumber);
+  bindVal('set-group-url', state.settings.whatsappGroupUrl);
+  bindVal('set-sheets-url', state.settings.sheetsWebhookUrl);
 
   renderMembers();
   renderTrials();
   renderPayments();
+  renderTransformations();
   renderPlans();
+}
+
+function avatarHtml(member, cls = 'avatar') {
+  if (member.photo_url) {
+    return `<div class="${cls}"><img src="${esc(member.photo_url)}" alt="${esc(member.name)}" /></div>`;
+  }
+  return `<div class="${cls}">${esc(initials(member.name))}</div>`;
 }
 
 function renderMembers() {
@@ -199,18 +375,31 @@ function renderMembers() {
     .map(
       (m) => `
       <tr>
-        <td><strong>${esc(m.name)}</strong>${m.notes ? `<div style="color:#8A8F98;font-size:11px;">${esc(m.notes)}</div>` : ''}</td>
+        <td>
+          <div class="member-cell">
+            ${avatarHtml(m)}
+            <div>
+              <strong>${esc(m.name)}</strong>
+              ${m.notes ? `<div class="cell-sub">${esc(m.notes)}</div>` : ''}
+            </div>
+          </div>
+        </td>
         <td><a href="https://wa.me/${esc(String(m.phone).replace(/\D/g, ''))}" target="_blank" rel="noopener">${esc(m.phone)}</a></td>
         <td>${esc(planName(m.program_id))}</td>
         <td><span class="${badgeClass(m.status)}">${esc(m.status)}</span></td>
         <td><span class="${badgeClass(m.payment_status)}">${esc(m.payment_status)}</span></td>
         <td class="actions-cell">
+          <button type="button" class="adm-btn-sm" data-view-member="${esc(m.id)}">Profile</button>
           <button type="button" class="adm-btn-sm" data-edit-member="${esc(m.id)}">Edit</button>
           <button type="button" class="adm-btn-sm adm-btn-sm--danger" data-del-member="${esc(m.id)}">Remove</button>
         </td>
       </tr>`
     )
     .join('');
+
+  tbody.querySelectorAll('[data-view-member]').forEach((btn) => {
+    btn.addEventListener('click', () => openMemberProfile(btn.dataset.viewMember));
+  });
 
   tbody.querySelectorAll('[data-edit-member]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -226,9 +415,11 @@ function renderMembers() {
       form.elements.payment_status.value = m.payment_status;
       form.elements.join_date.value = m.join_date || '';
       form.elements.notes.value = m.notes || '';
+      setMemberPhotoPreview(m.photo_url || '', m.name);
       document.getElementById('member-form-title').textContent = 'Edit member';
       document.getElementById('member-save-btn').textContent = 'Save changes';
       document.getElementById('member-cancel-btn').hidden = false;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   });
 
@@ -241,28 +432,100 @@ function renderMembers() {
   });
 }
 
+function openMemberProfile(id) {
+  const m = state.members.find((x) => x.id === id);
+  if (!m) return;
+  const drawer = document.getElementById('member-detail-drawer');
+  const av = document.getElementById('md-avatar');
+  av.innerHTML = m.photo_url ? `<img src="${esc(m.photo_url)}" alt="${esc(m.name)}" />` : esc(initials(m.name));
+  document.getElementById('md-name').textContent = m.name;
+  document.getElementById('md-phone').textContent = `${m.phone}${m.email ? ` · ${m.email}` : ''}`;
+  document.getElementById('md-badges').innerHTML = `
+    <span class="${badgeClass(m.status)}">${esc(m.status)}</span>
+    <span class="${badgeClass(m.payment_status)}">${esc(m.payment_status)}</span>
+  `;
+  document.getElementById('md-info').innerHTML = `
+    <div class="pay-kv"><span>Program</span><span>${esc(planName(m.program_id))}</span></div>
+    <div class="pay-kv"><span>Join date</span><span>${esc(m.join_date || '—')}</span></div>
+    <div class="pay-kv"><span>Group invite</span><span>${m.whatsapp_group_invited_at ? formatTimeShort(m.whatsapp_group_invited_at) : 'Not sent yet'}</span></div>
+    <div class="pay-kv"><span>Notes</span><span>${esc(m.notes || '—')}</span></div>
+  `;
+
+  const inviteUrl = buildGroupInviteWhatsApp(m.phone, m.name);
+  document.getElementById('md-actions').innerHTML = `
+    <a class="btn-forge" href="${esc(inviteUrl)}" target="_blank" rel="noopener" id="md-wa-invite-btn">
+      ${state.settings.whatsappGroupUrl ? 'Send WhatsApp Group Invite' : 'Message on WhatsApp'}
+    </a>
+  `;
+  document.getElementById('md-wa-invite-btn')?.addEventListener('click', () => {
+    api(`/api/admin/members/${m.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ mark_group_invited: true }),
+    }).then(() => loadSnapshot());
+  });
+
+  const memberPays = state.payments.filter((p) => p.member_id === m.id);
+  document.getElementById('md-payments').innerHTML = memberPays.length
+    ? memberPays
+        .map(
+          (p) => `
+        <div class="pay-kv">
+          <span>${esc(String(p.created_at).slice(0, 10))} · ${esc(p.method.toUpperCase())}</span>
+          <span>₹${formatInr(p.amount_inr)} <span class="${badgeClass(p.status)}">${esc(p.status)}</span></span>
+        </div>`
+        )
+        .join('')
+    : '<p class="adm-muted" style="margin:0;">No payments linked to this member yet.</p>';
+
+  drawer.hidden = false;
+}
+
+document.querySelectorAll('[data-close-md]').forEach((el) => {
+  el.addEventListener('click', () => {
+    document.getElementById('member-detail-drawer').hidden = true;
+  });
+});
+
 function renderTrials() {
   const tbody = document.getElementById('trials-tbody');
-  if (!state.trials.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No trial requests yet.</td></tr>`;
+  const filtered = state.trials.filter((t) => state.trialFilter === 'all' || t.status === state.trialFilter);
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No trial requests matching filter.</td></tr>`;
     return;
   }
-  tbody.innerHTML = state.trials
+  tbody.innerHTML = filtered
     .map(
       (t) => `
       <tr>
+        <td style="white-space:nowrap;color:#8A8F98;font-size:12px;">${esc(formatTimeShort(t.created_at))}</td>
         <td><strong>${esc(t.name)}</strong></td>
-        <td><a href="https://wa.me/${esc(String(t.phone).replace(/\D/g, ''))}" target="_blank" rel="noopener">${esc(t.phone)}</a></td>
+        <td><a href="https://wa.me/${esc(String(t.phone).replace(/\D/g, ''))}?text=${encodeURIComponent(`Hi ${t.name}, this is ${state.settings.gymName || 'Rohit Gym'}. Confirming your free trial for ${t.preferred_slot}.`)}" target="_blank" rel="noopener">${esc(t.phone)}</a></td>
         <td>${esc(planName(t.program_id))}</td>
         <td>${esc(t.preferred_slot)}</td>
-        <td><span class="${badgeClass(t.status)}">${esc(t.status)}</span></td>
+        <td>
+          <select class="status-select" data-trial-status="${esc(t.id)}">
+            ${['new', 'contacted', 'completed', 'converted']
+              .map((s) => `<option value="${s}" ${t.status === s ? 'selected' : ''}>${s}</option>`)
+              .join('')}
+          </select>
+        </td>
         <td class="actions-cell">
-          ${t.status !== 'converted' ? `<button type="button" class="adm-btn-sm" data-convert-trial="${esc(t.id)}">Add to members</button>` : ''}
+          ${t.status !== 'converted' ? `<button type="button" class="adm-btn-sm" data-convert-trial="${esc(t.id)}">Add member</button>` : ''}
           <button type="button" class="adm-btn-sm adm-btn-sm--danger" data-del-trial="${esc(t.id)}">Delete</button>
         </td>
       </tr>`
     )
     .join('');
+
+  tbody.querySelectorAll('[data-trial-status]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      await api(`/api/admin/trials/${sel.dataset.trialStatus}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: sel.value }),
+      });
+      loadSnapshot();
+    });
+  });
 
   tbody.querySelectorAll('[data-convert-trial]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -273,6 +536,7 @@ function renderTrials() {
       loadSnapshot();
     });
   });
+
   tbody.querySelectorAll('[data-del-trial]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       await api(`/api/admin/trials/${btn.dataset.delTrial}`, { method: 'DELETE' });
@@ -288,8 +552,10 @@ function renderPayments() {
     return;
   }
   tbody.innerHTML = state.payments
-    .map(
-      (p) => `
+    .map((p) => {
+      const mem = state.members.find((m) => m.id === p.member_id);
+      const waLink = mem ? buildGroupInviteWhatsApp(mem.phone, mem.name) : '';
+      return `
       <tr>
         <td>${esc(String(p.created_at).slice(0, 10))}</td>
         <td><strong>${esc(p.member_name)}</strong></td>
@@ -299,9 +565,10 @@ function renderPayments() {
         <td><span class="${badgeClass(p.status)}">${esc(p.status)}</span></td>
         <td class="actions-cell">
           ${p.status === 'pending' ? `<button type="button" class="adm-btn-sm" data-mark-paid="${esc(p.id)}">Mark paid</button>` : ''}
+          ${p.status === 'paid' && waLink ? `<a class="adm-btn-sm" href="${esc(waLink)}" target="_blank" rel="noopener">Invite</a>` : ''}
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   tbody.querySelectorAll('[data-mark-paid]').forEach((btn) => {
@@ -310,6 +577,51 @@ function renderPayments() {
         method: 'PATCH',
         body: JSON.stringify({ status: 'paid' }),
       });
+      loadSnapshot();
+    });
+  });
+}
+
+function renderTransformations() {
+  const container = document.getElementById('admin-trf-list');
+  if (!state.transformations.length) {
+    container.innerHTML = `<div class="empty-cell">No transformations uploaded yet. Add real Before &amp; After photos on the left.</div>`;
+    return;
+  }
+  container.innerHTML = state.transformations
+    .map(
+      (t) => `
+      <div class="admin-trf-card">
+        <div class="trf-photos">
+          <figure class="trf-photo"><img src="${esc(t.before_photo)}" alt="Before" /><figcaption>Before</figcaption></figure>
+          <figure class="trf-photo"><img src="${esc(t.after_photo)}" alt="After" /><figcaption>After</figcaption></figure>
+        </div>
+        <div style="padding:12px;">
+          <strong>${esc(t.title)}</strong>
+          <div class="cell-sub">${esc(t.member_label)} · ${esc(planName(t.program_id))} ${t.duration_text ? `· ${esc(t.duration_text)}` : ''}</div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button type="button" class="adm-btn-sm" data-toggle-trf="${esc(t.id)}" data-pub="${t.published ? '0' : '1'}">${t.published ? 'Hide' : 'Publish'}</button>
+            <button type="button" class="adm-btn-sm adm-btn-sm--danger" data-del-trf="${esc(t.id)}">Delete</button>
+          </div>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  container.querySelectorAll('[data-toggle-trf]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await api(`/api/admin/transformations/${btn.dataset.toggleTrf}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ published: btn.dataset.pub === '1' }),
+      });
+      loadSnapshot();
+    });
+  });
+
+  container.querySelectorAll('[data-del-trf]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this transformation?')) return;
+      await api(`/api/admin/transformations/${btn.dataset.delTrf}`, { method: 'DELETE' });
       loadSnapshot();
     });
   });
@@ -349,6 +661,7 @@ function renderPlans() {
           duration_days: Number(fd.get('duration_days') || 30),
         }),
       });
+      showToast('Plan price updated live.');
       loadSnapshot();
     });
   });
@@ -387,6 +700,39 @@ document.getElementById('logout-btn')?.addEventListener('click', async () => {
   dashboardView.hidden = true;
 });
 
+// Member photo picker
+const photoInput = document.getElementById('member-photo-file');
+const photoHidden = document.getElementById('member-photo-data');
+const photoPreview = document.getElementById('member-photo-preview');
+const photoClear = document.getElementById('member-photo-clear');
+
+function setMemberPhotoPreview(dataUrl, name = 'RG') {
+  photoHidden.value = dataUrl || '';
+  if (dataUrl) {
+    photoPreview.innerHTML = `<img src="${esc(dataUrl)}" alt="Preview" />`;
+    photoClear.hidden = false;
+  } else {
+    photoPreview.textContent = initials(name);
+    photoClear.hidden = true;
+  }
+}
+
+photoInput?.addEventListener('change', async () => {
+  const file = photoInput.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressImageFile(file, 260, 0.82, true);
+    setMemberPhotoPreview(dataUrl);
+  } catch {
+    showToast('Could not read that image file.');
+  }
+});
+
+photoClear?.addEventListener('click', () => {
+  photoInput.value = '';
+  setMemberPhotoPreview('');
+});
+
 // Member Add / Edit
 const memberForm = document.getElementById('member-form');
 const memberCancelBtn = document.getElementById('member-cancel-btn');
@@ -395,6 +741,7 @@ const memberFeedback = document.getElementById('member-feedback');
 function resetMemberForm() {
   memberForm.reset();
   memberForm.elements.id.value = '';
+  setMemberPhotoPreview('');
   document.getElementById('member-form-title').textContent = 'Add member';
   document.getElementById('member-save-btn').textContent = 'Add member';
   memberCancelBtn.hidden = true;
@@ -426,6 +773,59 @@ memberForm?.addEventListener('submit', async (e) => {
 document.getElementById('member-search')?.addEventListener('input', (e) => {
   state.search = e.target.value;
   renderMembers();
+});
+
+document.getElementById('trial-filter')?.addEventListener('change', (e) => {
+  state.trialFilter = e.target.value;
+  renderTrials();
+});
+
+// Transformations upload
+document.getElementById('trf-before-file')?.addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.trfBeforeData = await compressImageFile(f, 720, 0.82, false);
+  document.getElementById('trf-before-prev').src = state.trfBeforeData;
+  document.getElementById('trf-upload-preview').hidden = false;
+});
+
+document.getElementById('trf-after-file')?.addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  state.trfAfterData = await compressImageFile(f, 720, 0.82, false);
+  document.getElementById('trf-after-prev').src = state.trfAfterData;
+  document.getElementById('trf-upload-preview').hidden = false;
+});
+
+document.getElementById('trf-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fb = document.getElementById('trf-feedback');
+  fb.classList.remove('is-error');
+  const fd = new FormData(e.target);
+  try {
+    await api('/api/admin/transformations', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: fd.get('title'),
+        member_label: fd.get('member_label'),
+        program_id: fd.get('program_id'),
+        duration_text: fd.get('duration_text'),
+        story: fd.get('story'),
+        before_photo: state.trfBeforeData,
+        after_photo: state.trfAfterData,
+        published: true,
+      }),
+    });
+    fb.textContent = 'Transformation published live!';
+    e.target.reset();
+    state.trfBeforeData = '';
+    state.trfAfterData = '';
+    document.getElementById('trf-upload-preview').hidden = true;
+    loadSnapshot();
+  } catch (err) {
+    fb.classList.add('is-error');
+    fb.textContent = err.message;
+  }
 });
 
 // Auto-fill Stripe amount when plan changes
@@ -462,14 +862,15 @@ document.getElementById('stripe-link-form')?.addEventListener('submit', async (e
   }
 });
 
-// Manual UPI / Cash payment
+// Manual UPI / Cash payment -> shows instant WhatsApp group invite button!
 document.getElementById('manual-pay-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const fb = document.getElementById('manual-pay-feedback');
+  const box = document.getElementById('manual-group-result');
   fb.classList.remove('is-error');
   const fd = new FormData(e.target);
   try {
-    await api('/api/admin/payments/manual', {
+    const res = await api('/api/admin/payments/manual', {
       method: 'POST',
       body: JSON.stringify({
         member_id: fd.get('member_id'),
@@ -480,7 +881,18 @@ document.getElementById('manual-pay-form')?.addEventListener('submit', async (e)
         status: 'paid',
       }),
     });
-    fb.textContent = 'Payment logged as paid.';
+    fb.textContent = 'Payment logged as paid & member activated.';
+    const mem = state.members.find((m) => m.id === fd.get('member_id'));
+    if (mem && res.whatsappGroupUrl) {
+      box.hidden = false;
+      box.innerHTML = `
+        <strong>Payment confirmed — send group invite:</strong>
+        <a href="${esc(buildGroupInviteWhatsApp(mem.phone, mem.name))}" target="_blank" rel="noopener">
+          Send WhatsApp Group Invite to ${esc(mem.name)}
+        </a>`;
+    } else {
+      box.hidden = true;
+    }
     e.target.reset();
     loadSnapshot();
   } catch (err) {
@@ -489,7 +901,7 @@ document.getElementById('manual-pay-form')?.addEventListener('submit', async (e)
   }
 });
 
-// Settings
+// Save all owner settings
 document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const fb = document.getElementById('settings-feedback');
@@ -497,13 +909,51 @@ document.getElementById('settings-form')?.addEventListener('submit', async (e) =
   try {
     await api('/api/admin/settings', {
       method: 'PATCH',
-      body: JSON.stringify({ whatsapp_number: document.getElementById('wa-setting-input').value }),
+      body: JSON.stringify({
+        gym_name: document.getElementById('set-gym-name').value,
+        owner_name: document.getElementById('set-owner-name').value,
+        city: document.getElementById('set-city').value,
+        timings: document.getElementById('set-timings').value,
+        whatsapp_number: document.getElementById('wa-setting-input').value,
+        whatsapp_group_url: document.getElementById('set-group-url').value,
+        sheets_webhook_url: document.getElementById('set-sheets-url').value,
+        new_passcode: document.getElementById('set-new-passcode').value,
+      }),
     });
-    fb.textContent = 'WhatsApp number updated live on site.';
+    document.getElementById('set-new-passcode').value = '';
+    fb.textContent = 'All settings saved live.';
+    showToast('Gym settings updated live.');
     loadSnapshot();
   } catch (err) {
     fb.classList.add('is-error');
     fb.textContent = err.message;
+  }
+});
+
+// Live DB Ping & Google Sheets Test
+document.getElementById('db-ping-btn')?.addEventListener('click', async () => {
+  const el = document.getElementById('db-ping-result');
+  el.classList.remove('is-error');
+  try {
+    const res = await api('/api/admin/db/ping');
+    el.textContent = `DB healthy (${res.latencyMs} ms) — ${res.counts.members} members, ${res.counts.trials} trials, ${res.counts.payments} payments, ${res.counts.transformations} transformations.`;
+  } catch (err) {
+    el.classList.add('is-error');
+    el.textContent = err.message;
+  }
+});
+
+document.getElementById('sheets-test-btn')?.addEventListener('click', async () => {
+  const el = document.getElementById('db-ping-result');
+  el.classList.remove('is-error');
+  el.textContent = 'Sending test row to Google Sheets...';
+  try {
+    const res = await api('/api/admin/sheets/test', { method: 'POST' });
+    el.textContent = `Google Sheets connected: ${res.status}`;
+    loadSnapshot();
+  } catch (err) {
+    el.classList.add('is-error');
+    el.textContent = err.message;
   }
 });
 

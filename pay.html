@@ -15,11 +15,12 @@
   <body class="admin-body">
     <header class="adm-header">
       <div class="adm-brand">
-        <a href="/" class="adm-wordmark">ROHIT GYM</a>
+        <a href="/" class="adm-wordmark" id="pay-gym-name">ROHIT GYM</a>
         <span class="adm-divider">/</span>
         <span class="adm-sub">PAYMENTS</span>
       </div>
       <div class="adm-header-right">
+        <a href="/transformations.html" class="adm-btn-ghost">Transformations</a>
         <a href="/" class="adm-btn-ghost">Back to gym</a>
       </div>
     </header>
@@ -28,6 +29,16 @@
       <div id="pay-status-card" class="adm-card" hidden>
         <h1 class="adm-title" id="pay-status-heading">Payment status</h1>
         <div id="pay-status-body" class="pay-details"></div>
+
+        <!-- Post-payment WhatsApp Group Auto-Invite Banner -->
+        <div id="wa-group-unlock" class="wa-unlock-box" hidden>
+          <div class="wa-unlock-title">Welcome to the gym group</div>
+          <p class="adm-muted" style="margin:0;">Tap below to join the private members-only WhatsApp group for batch updates, form tips, and schedules.</p>
+          <a id="wa-group-join-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn-forge btn-forge--full">
+            Join WhatsApp Group
+          </a>
+        </div>
+
         <button type="button" id="local-confirm-btn" class="btn-forge" hidden>
           Simulate test payment confirmation
         </button>

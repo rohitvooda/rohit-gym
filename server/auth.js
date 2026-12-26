@@ -10,11 +10,28 @@ export function getOwnerPasscode() {
   return process.env.OWNER_PASSCODE || 'rohit5am';
 }
 
-export function verifyPasscode(input) {
+export function hashPasscode(passcode) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(passcode), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPasscode(input, storedHash = '') {
+  const provided = String(input || '');
+  if (!provided) return false;
+
+  if (storedHash && storedHash.includes(':')) {
+    const [salt, keyHex] = storedHash.split(':');
+    const derived = crypto.scryptSync(provided, salt, 32);
+    const key = Buffer.from(keyHex, 'hex');
+    if (derived.length !== key.length) return false;
+    return crypto.timingSafeEqual(derived, key);
+  }
+
   const expected = Buffer.from(getOwnerPasscode(), 'utf8');
-  const provided = Buffer.from(String(input || ''), 'utf8');
-  if (expected.length !== provided.length) return false;
-  return crypto.timingSafeEqual(expected, provided);
+  const supplied = Buffer.from(provided, 'utf8');
+  if (expected.length !== supplied.length) return false;
+  return crypto.timingSafeEqual(expected, supplied);
 }
 
 export function createSessionToken() {

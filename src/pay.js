@@ -1,4 +1,5 @@
 import './styles/admin.css';
+import { getWhatsAppUrl } from './config.js';
 
 const params = new URLSearchParams(window.location.search);
 const paymentId = params.get('payment_id');
@@ -28,6 +29,10 @@ async function init() {
   try {
     const res = await fetch('/api/public/config');
     const cfg = await res.json();
+    if (cfg.gymName) {
+      document.getElementById('pay-gym-name').textContent = cfg.gymName.toUpperCase();
+      document.title = `Payments — ${cfg.gymName}`;
+    }
     document.getElementById('pay-mode-banner').textContent = cfg.stripeConfigured
       ? 'Secure Stripe Checkout connected.'
       : 'Local test mode: add STRIPE_SECRET_KEY in .env to process real Stripe cards.';
@@ -53,6 +58,8 @@ async function loadPaymentStatus() {
   const heading = document.getElementById('pay-status-heading');
   const btn = document.getElementById('local-confirm-btn');
   const note = document.getElementById('pay-status-note');
+  const waBox = document.getElementById('wa-group-unlock');
+  const waBtn = document.getElementById('wa-group-join-btn');
 
   try {
     const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
@@ -60,6 +67,10 @@ async function loadPaymentStatus() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Payment not found');
     const p = data.payment;
+
+    if (data.gymName) {
+      document.getElementById('pay-gym-name').textContent = data.gymName.toUpperCase();
+    }
 
     heading.textContent = p.status === 'paid' ? 'Payment received' : 'Checkout pending';
     body.innerHTML = `
@@ -70,18 +81,30 @@ async function loadPaymentStatus() {
       <div class="pay-kv"><span>Status</span><span style="text-transform:uppercase;">${esc(p.status)}</span></div>
     `;
 
-    if (p.status === 'pending' && !data.stripeConfigured) {
+    if (p.status === 'paid') {
+      btn.hidden = true;
+      waBox.hidden = false;
+      if (data.whatsappGroupUrl) {
+        waBtn.href = data.whatsappGroupUrl;
+        waBtn.textContent = `Join ${data.gymName || 'Rohit Gym'} WhatsApp Group`;
+      } else {
+        waBtn.href = getWhatsAppUrl(
+          `Hi ${data.gymName || 'Rohit Gym'}, I completed my payment (${p.id}) for ${p.plan_name}. Please add me to the gym WhatsApp group!`,
+          data.whatsappNumber
+        );
+        waBtn.textContent = 'Request WhatsApp Group Invite';
+      }
+      note.textContent = `Confirmed in the ${data.gymName || 'Rohit Gym'} database.`;
+    } else if (!data.stripeConfigured) {
+      waBox.hidden = true;
       btn.hidden = false;
-      note.textContent = 'No live STRIPE_SECRET_KEY configured. You can simulate confirmation below to verify the real-time Owner Console update.';
+      note.textContent = 'No live STRIPE_SECRET_KEY configured. You can simulate confirmation below to verify real-time Owner Console sync and WhatsApp group unlock.';
       btn.onclick = async () => {
         btn.disabled = true;
         await fetch(`/api/payments/local-confirm/${encodeURIComponent(paymentId)}`, { method: 'POST' });
         btn.hidden = true;
         await loadPaymentStatus();
       };
-    } else if (p.status === 'paid') {
-      btn.hidden = true;
-      note.textContent = 'Confirmed in the Rohit Gym database.';
     }
   } catch (err) {
     heading.textContent = 'Lookup failed';

@@ -23,17 +23,30 @@ function applyWhatsAppLinks() {
 }
 applyWhatsAppLinks();
 
-// Optionally sync live WhatsApp number saved in the Owner Console DB
+// Sync live gym settings edited in the Owner Console (WhatsApp, name, city, timings)
 fetch('/api/public/config')
   .then((r) => (r.ok ? r.json() : null))
   .then((cfg) => {
-    if (cfg?.whatsappNumber) {
+    if (!cfg) return;
+    if (cfg.whatsappNumber) {
       activeWhatsAppNumber = cfg.whatsappNumber;
       applyWhatsAppLinks();
     }
+    if (cfg.gymName) {
+      const wm = document.querySelector('.wordmark span:last-child');
+      if (wm) wm.textContent = cfg.gymName.toUpperCase();
+      const lb = document.querySelector('.loader-brand');
+      if (lb) lb.textContent = cfg.gymName.toUpperCase();
+      const fc = document.querySelector('.footer-copy');
+      if (fc) fc.textContent = `${cfg.gymName}${cfg.city ? `, ${cfg.city}` : ''}.`;
+    }
+    if (cfg.timings) {
+      const detailTexts = document.querySelectorAll('.detail-text');
+      if (detailTexts[1]) detailTexts[1].textContent = cfg.timings;
+    }
   })
   .catch(() => {
-    // Static deploy fallback uses GYM_CONFIG.WHATSAPP_NUMBER cleanly
+    // Static deploy fallback uses GYM_CONFIG cleanly
   });
 
 // Loader UI (real percentage loads plates pair by pair, locks at 100%)

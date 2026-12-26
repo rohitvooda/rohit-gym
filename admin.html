@@ -13,11 +13,14 @@
     />
   </head>
   <body class="admin-body">
+    <!-- Real-time Toast Alert for New Trials & Payments -->
+    <div id="live-toast" class="live-toast" hidden role="status" aria-live="assertive"></div>
+
     <div id="login-view" class="login-shell">
       <div class="login-box">
         <a href="/" class="back-link">Back to gym site</a>
         <h1 class="adm-title">Rohit Gym — Owner</h1>
-        <p class="adm-muted">Owner: Rohit Vooda. Real-time members, trial requests, SQLite database and Stripe payments.</p>
+        <p class="adm-muted">Owner: Rohit Vooda. Real-time trials, members, photos, transformations, sheets &amp; Stripe payments.</p>
         <form id="login-form" class="adm-form">
           <label class="field">
             <span>Owner passcode</span>
@@ -25,7 +28,7 @@
           </label>
           <button type="submit" class="btn-forge btn-forge--full">Sign in</button>
           <p class="adm-error" id="login-error" role="alert"></p>
-          <p class="adm-hint">Use your owner passcode set in <code>.env</code> (<code>OWNER_PASSCODE</code>).</p>
+          <p class="adm-hint">Use your owner passcode (changeable inside Settings once signed in).</p>
         </form>
       </div>
     </div>
@@ -33,7 +36,7 @@
     <div id="dashboard-view" class="adm-shell" hidden>
       <header class="adm-header">
         <div class="adm-brand">
-          <a href="/" class="adm-wordmark">ROHIT GYM</a>
+          <a href="/" class="adm-wordmark" id="adm-brand-name">ROHIT GYM</a>
           <span class="adm-divider">/</span>
           <span class="adm-sub">OWNER CONSOLE</span>
         </div>
@@ -42,6 +45,7 @@
             <span class="live-dot"></span>
             <span id="sse-label">Connecting</span>
           </span>
+          <a href="/transformations.html" class="adm-btn-ghost">Transformations</a>
           <a href="/" class="adm-btn-ghost">View 3D site</a>
           <button type="button" id="logout-btn" class="adm-btn-ghost">Sign out</button>
         </div>
@@ -59,16 +63,16 @@
             <span class="status-val" id="sys-stripe">—</span>
           </div>
           <div class="status-item">
-            <span class="status-key">Realtime</span>
-            <span class="status-val" id="sys-rt">—</span>
+            <span class="status-key">Google Sheets</span>
+            <span class="status-val" id="sys-sheets">—</span>
           </div>
           <div class="status-item">
-            <span class="status-key">WhatsApp</span>
-            <span class="status-val" id="sys-wa">—</span>
+            <span class="status-key">WhatsApp Group</span>
+            <span class="status-val" id="sys-group">—</span>
           </div>
         </section>
 
-        <!-- Real Counts from SQLite (zero invented data) -->
+        <!-- Real Counts from SQLite -->
         <section class="kpi-row" aria-label="Live totals">
           <div class="kpi">
             <span class="kpi-label">Members</span>
@@ -79,7 +83,7 @@
             <span class="kpi-num" id="kpi-active">0</span>
           </div>
           <div class="kpi">
-            <span class="kpi-label">Open trials</span>
+            <span class="kpi-label">New Trials</span>
             <span class="kpi-num" id="kpi-trials">0</span>
           </div>
           <div class="kpi">
@@ -88,12 +92,23 @@
           </div>
         </section>
 
+        <!-- Always-visible Live Activity Strip -->
+        <section class="activity-bar" aria-label="Recent live activity">
+          <span class="activity-tag">Live Feed</span>
+          <div id="activity-list" class="activity-list">
+            <span class="adm-muted" style="margin:0;">Waiting for live trial bookings, member updates, or payments...</span>
+          </div>
+        </section>
+
         <!-- Navigation Tabs -->
         <nav class="adm-tabs" role="tablist">
           <button type="button" class="adm-tab is-active" data-tab="members" role="tab">Members</button>
-          <button type="button" class="adm-tab" data-tab="trials" role="tab">Trial requests</button>
+          <button type="button" class="adm-tab" data-tab="trials" role="tab">
+            Trial requests <span class="tab-badge" id="trials-badge" hidden>0</span>
+          </button>
           <button type="button" class="adm-tab" data-tab="payments" role="tab">Stripe &amp; Payments</button>
-          <button type="button" class="adm-tab" data-tab="plans" role="tab">Plans &amp; Settings</button>
+          <button type="button" class="adm-tab" data-tab="transformations" role="tab">Transformations</button>
+          <button type="button" class="adm-tab" data-tab="plans" role="tab">Database, Sheets &amp; Settings</button>
         </nav>
 
         <!-- TAB: MEMBERS -->
@@ -102,6 +117,21 @@
             <form id="member-form" class="adm-card">
               <h2 class="adm-section-title" id="member-form-title">Add member</h2>
               <input type="hidden" name="id" />
+              <input type="hidden" name="photo_url" id="member-photo-data" />
+
+              <!-- Profile Photo Picker -->
+              <div class="photo-picker">
+                <div class="avatar avatar--lg" id="member-photo-preview">RG</div>
+                <div class="photo-picker-actions">
+                  <label class="adm-btn-sm" style="cursor:pointer;display:inline-block;">
+                    Upload photo
+                    <input type="file" id="member-photo-file" accept="image/*" hidden />
+                  </label>
+                  <button type="button" class="adm-btn-sm adm-btn-sm--danger" id="member-photo-clear" hidden>Remove</button>
+                  <div class="adm-hint" style="margin:4px 0 0;">Auto-resized to 260×260</div>
+                </div>
+              </div>
+
               <label class="field">
                 <span>Full name</span>
                 <input type="text" name="name" required placeholder="Ravi Teja" />
@@ -157,13 +187,16 @@
             <div class="adm-card adm-card--wide">
               <div class="list-head">
                 <h2 class="adm-section-title">Member roster</h2>
-                <input type="search" id="member-search" class="adm-search" placeholder="Search name or phone..." />
+                <div class="btn-row">
+                  <input type="search" id="member-search" class="adm-search" placeholder="Search name or phone..." />
+                  <a href="/api/admin/export/members.csv" class="adm-btn-ghost">CSV</a>
+                </div>
               </div>
               <div class="table-wrap">
                 <table class="adm-table">
                   <thead>
                     <tr>
-                      <th>Name</th>
+                      <th>Member</th>
                       <th>Phone</th>
                       <th>Program</th>
                       <th>Status</th>
@@ -180,15 +213,30 @@
           </div>
         </section>
 
-        <!-- TAB: TRIALS -->
+        <!-- TAB: TRIALS (REAL-TIME TRACKING) -->
         <section class="tab-panel" id="tab-trials" hidden>
           <div class="adm-card">
-            <h2 class="adm-section-title">Incoming free-trial requests</h2>
-            <p class="adm-muted">Submitted from the main 3D landing page. Updates appear here in real time.</p>
+            <div class="list-head">
+              <div>
+                <h2 class="adm-section-title">Real-time free-trial requests</h2>
+                <p class="adm-muted" style="margin:4px 0 0;">Every booking from the 3D website lands here instantly with alerts.</p>
+              </div>
+              <div class="btn-row">
+                <select id="trial-filter" class="adm-search" style="max-width:160px;">
+                  <option value="all">All statuses</option>
+                  <option value="new">New only</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="completed">Completed</option>
+                  <option value="converted">Converted</option>
+                </select>
+                <a href="/api/admin/export/trials.csv" class="adm-btn-ghost">Export CSV</a>
+              </div>
+            </div>
             <div class="table-wrap">
               <table class="adm-table">
                 <thead>
                   <tr>
+                    <th>Booked</th>
                     <th>Name</th>
                     <th>Phone</th>
                     <th>Program</th>
@@ -198,7 +246,7 @@
                   </tr>
                 </thead>
                 <tbody id="trials-tbody">
-                  <tr><td colspan="6" class="empty-cell">No trial requests yet.</td></tr>
+                  <tr><td colspan="7" class="empty-cell">No trial requests yet.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -263,12 +311,16 @@
                   <input type="text" name="notes" placeholder="UTR or receipt note" />
                 </label>
                 <button type="submit" class="adm-btn-ghost adm-btn-full">Log payment as paid</button>
+                <div class="link-result" id="manual-group-result" hidden></div>
                 <p class="adm-feedback" id="manual-pay-feedback"></p>
               </form>
             </div>
 
             <div class="adm-card adm-card--wide">
-              <h2 class="adm-section-title">Payment ledger</h2>
+              <div class="list-head">
+                <h2 class="adm-section-title">Payment ledger</h2>
+                <a href="/api/admin/export/payments.csv" class="adm-btn-ghost">Export CSV</a>
+              </div>
               <div class="table-wrap">
                 <table class="adm-table">
                   <thead>
@@ -279,7 +331,7 @@
                       <th>Amount</th>
                       <th>Method</th>
                       <th>Status</th>
-                      <th>Action</th>
+                      <th>Group Invite</th>
                     </tr>
                   </thead>
                   <tbody id="payments-tbody">
@@ -291,39 +343,179 @@
           </div>
         </section>
 
-        <!-- TAB: PLANS & SETTINGS -->
-        <section class="tab-panel" id="tab-plans" hidden>
+        <!-- TAB: TRANSFORMATIONS -->
+        <section class="tab-panel" id="tab-transformations" hidden>
           <div class="panel-grid">
-            <div class="adm-card">
-              <h2 class="adm-section-title">WhatsApp &amp; Environment</h2>
-              <form id="settings-form" class="adm-form">
+            <form id="trf-form" class="adm-card">
+              <h2 class="adm-section-title">Add transformation</h2>
+              <p class="adm-muted">Real client photos only. Published items appear live at <a href="/transformations.html" target="_blank" rel="noopener">/transformations</a>.</p>
+              <label class="field">
+                <span>Headline</span>
+                <input type="text" name="title" required placeholder="-11 kg fat loss, stronger squat" />
+              </label>
+              <label class="field">
+                <span>Client name / initials</span>
+                <input type="text" name="member_label" required placeholder="Kiran K." />
+              </label>
+              <div class="field-row">
                 <label class="field">
-                  <span>WhatsApp number (with country code, digits only)</span>
-                  <input type="text" name="whatsapp_number" id="wa-setting-input" placeholder="917207819299" />
+                  <span>Program</span>
+                  <select name="program_id">
+                    <option value="beginner-strength">Beginner Strength</option>
+                    <option value="powerlifting">Powerlifting</option>
+                    <option value="fat-loss-weights">Fat Loss with Weights</option>
+                  </select>
                 </label>
-                <button type="submit" class="btn-forge">Save WhatsApp number</button>
-                <p class="adm-feedback" id="settings-feedback"></p>
-              </form>
-              <div class="env-guide">
-                <h3 class="adm-subhead">Connect live Stripe &amp; production keys</h3>
-                <p class="adm-muted">Set these in <code>.env</code> and restart <code>npm start</code>:</p>
-                <pre class="code-box">STRIPE_SECRET_KEY=sk_test_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-STRIPE_CURRENCY=inr
-OWNER_PASSCODE=your-strong-passcode
-SESSION_SECRET=random-64-char-string
-APP_URL=https://yourdomain.com</pre>
+                <label class="field">
+                  <span>Duration</span>
+                  <input type="text" name="duration_text" placeholder="12 weeks" />
+                </label>
               </div>
-            </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Before photo</span>
+                  <input type="file" id="trf-before-file" accept="image/*" required />
+                </label>
+                <label class="field">
+                  <span>After photo</span>
+                  <input type="file" id="trf-after-file" accept="image/*" required />
+                </label>
+              </div>
+              <div class="trf-preview-pair" id="trf-upload-preview" hidden>
+                <img id="trf-before-prev" alt="Before preview" />
+                <img id="trf-after-prev" alt="After preview" />
+              </div>
+              <label class="field">
+                <span>Story (optional)</span>
+                <input type="text" name="story" placeholder="Trained 5 AM batch, consistent progressive overload" />
+              </label>
+              <button type="submit" class="btn-forge btn-forge--full">Publish transformation</button>
+              <p class="adm-feedback" id="trf-feedback"></p>
+            </form>
 
             <div class="adm-card adm-card--wide">
-              <h2 class="adm-section-title">Membership plans (set real INR fees)</h2>
-              <p class="adm-muted">Prices stay blank on the public landing page and are used only for checkout links and payment records.</p>
-              <div id="plans-list" class="plans-editor"></div>
+              <div class="list-head">
+                <h2 class="adm-section-title">Published transformations</h2>
+                <a href="/transformations.html" target="_blank" rel="noopener" class="adm-btn-ghost">Open public page</a>
+              </div>
+              <div id="admin-trf-list" class="admin-trf-grid">
+                <div class="empty-cell">No transformations uploaded yet.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: DATABASE, SHEETS & SETTINGS -->
+        <section class="tab-panel" id="tab-plans" hidden>
+          <div class="panel-grid">
+            <div class="adm-stack">
+              <!-- Live Owner Settings -->
+              <form id="settings-form" class="adm-card">
+                <h2 class="adm-section-title">Owner &amp; gym settings</h2>
+                <div class="field-row">
+                  <label class="field">
+                    <span>Gym name</span>
+                    <input type="text" name="gym_name" id="set-gym-name" />
+                  </label>
+                  <label class="field">
+                    <span>Owner name</span>
+                    <input type="text" name="owner_name" id="set-owner-name" />
+                  </label>
+                </div>
+                <div class="field-row">
+                  <label class="field">
+                    <span>City</span>
+                    <input type="text" name="city" id="set-city" />
+                  </label>
+                  <label class="field">
+                    <span>WhatsApp number</span>
+                    <input type="text" name="whatsapp_number" id="wa-setting-input" placeholder="917207819299" />
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Gym timings</span>
+                  <input type="text" name="timings" id="set-timings" />
+                </label>
+                <label class="field">
+                  <span>WhatsApp Group Invite Link (post-payment auto-join)</span>
+                  <input type="url" name="whatsapp_group_url" id="set-group-url" placeholder="https://chat.whatsapp.com/..." />
+                </label>
+                <p class="adm-hint" style="margin:0;">WhatsApp blocks silent force-adding to protect users from spam. After payment is confirmed, members instantly unlock a 1-tap <strong>Join WhatsApp Group</strong> button on their receipt page — and you get a 1-click invite button in every payment &amp; member profile.</p>
+                <label class="field">
+                  <span>Google Sheets Webhook URL (live sync)</span>
+                  <input type="url" name="sheets_webhook_url" id="set-sheets-url" placeholder="https://script.google.com/macros/s/.../exec" />
+                </label>
+                <label class="field">
+                  <span>New owner passcode (leave blank to keep current)</span>
+                  <input type="password" name="new_passcode" id="set-new-passcode" placeholder="Min 6 characters" autocomplete="new-password" />
+                </label>
+                <button type="submit" class="btn-forge btn-forge--full">Save all settings</button>
+                <p class="adm-feedback" id="settings-feedback"></p>
+              </form>
+            </div>
+
+            <div class="adm-stack">
+              <!-- Live Database & Sheet Connections -->
+              <div class="adm-card">
+                <h2 class="adm-section-title">Live Database &amp; Sheets</h2>
+                <div class="btn-row" style="flex-wrap:wrap;">
+                  <button type="button" class="adm-btn-ghost" id="db-ping-btn">Test DB ping</button>
+                  <button type="button" class="adm-btn-ghost" id="sheets-test-btn">Test Sheets sync</button>
+                  <a href="/api/admin/export/members.csv" class="adm-btn-ghost">Members.csv</a>
+                  <a href="/api/admin/export/trials.csv" class="adm-btn-ghost">Trials.csv</a>
+                  <a href="/api/admin/export/payments.csv" class="adm-btn-ghost">Payments.csv</a>
+                  <a href="/api/admin/backup" class="adm-btn-ghost">JSON backup</a>
+                </div>
+                <p class="adm-feedback" id="db-ping-result"></p>
+                <div class="env-guide">
+                  <h3 class="adm-subhead">Free 60-second Google Sheets live sync script</h3>
+                  <p class="adm-muted" style="margin:0 0 6px;">Create a Google Sheet → <strong>Extensions → Apps Script</strong> → paste this → <strong>Deploy → Web app (Anyone)</strong> → paste URL on the left:</p>
+                  <pre class="code-box">function doPost(e) {
+  const body = JSON.parse(e.postData.contents);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(body.sheet) || ss.insertSheet(body.sheet);
+  const keys = Object.keys(body.row || {});
+  if (sh.getLastRow() === 0) sh.appendRow(['syncedAt', ...keys]);
+  sh.appendRow([body.syncedAt, ...keys.map(k => body.row[k])]);
+  return ContentService.createTextOutput('ok');
+}</pre>
+                </div>
+              </div>
+
+              <!-- Plans Pricing -->
+              <div class="adm-card">
+                <h2 class="adm-section-title">Membership plans (INR)</h2>
+                <div id="plans-list" class="plans-editor"></div>
+              </div>
             </div>
           </div>
         </section>
       </main>
+    </div>
+
+    <!-- Member Details Slide-over Drawer (profile photo + payments + WhatsApp group invite) -->
+    <div id="member-detail-drawer" class="adm-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="md-name">
+      <div class="adm-drawer-backdrop" data-close-md></div>
+      <div class="adm-drawer-panel">
+        <div class="list-head">
+          <span class="adm-sub">MEMBER PROFILE</span>
+          <button type="button" class="adm-btn-sm" data-close-md>Close</button>
+        </div>
+        <div class="md-head">
+          <div class="avatar avatar--xl" id="md-avatar">RG</div>
+          <div>
+            <h2 class="adm-section-title" id="md-name">—</h2>
+            <div class="adm-muted" id="md-phone" style="margin:4px 0 0;">—</div>
+            <div class="btn-row" id="md-badges" style="margin-top:8px;"></div>
+          </div>
+        </div>
+        <div class="pay-details" id="md-info"></div>
+        <div class="btn-row" style="flex-wrap:wrap;" id="md-actions"></div>
+        <div>
+          <h3 class="adm-subhead">Payment history</h3>
+          <div id="md-payments" class="md-payments"></div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/admin.js"></script>

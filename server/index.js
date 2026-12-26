@@ -4,8 +4,25 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import Stripe from 'stripe';
-import { openDatabase, makeId, getSetting, setSetting, getSnapshot } from './db.js';
-import { verifyPasscode, createSessionToken, requireOwner, getOwnerPasscode, parseCookieHeader, verifySessionToken } from './auth.js';
+import {
+  openDatabase,
+  makeId,
+  getSetting,
+  setSetting,
+  getPublicSettings,
+  getSnapshot,
+  logActivity,
+  syncToGoogleSheets,
+} from './db.js';
+import {
+  hashPasscode,
+  verifyPasscode,
+  createSessionToken,
+  requireOwner,
+  getOwnerPasscode,
+  parseCookieHeader,
+  verifySessionToken,
+} from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -38,6 +55,72 @@ function getAppUrl(req) {
   return `${proto}://${req.get('host')}`;
 }
 
+function sanitizeImageData(val, maxLen = 900_000) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (s.startsWith('data:image/') || s.startsWith('https://') || s.startsWith('http://')) {
+    return s.length <= maxLen ? s : '';
+  }
+  return '';
+}
+
+function csvEscape(v) {
+  const s = String(v ?? '');
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replaceAll('"', '""')}"`;
+  }
+  return s;
+}
+
+function rowsToCsv(headers, rows) {
+  const lines = [headers.map(csvEscape).join(',')];
+  for (const r of rows) {
+    lines.push(headers.map((h) => csvEscape(r[h])).join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n');
+}
+
+function finalizePaidPayment(paymentId, stripeIntent = '', sourceNote = '') {
+  const existing = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const groupUrl = getSetting(db, 'whatsapp_group_url', '').trim();
+  const invitedAt = groupUrl ? now : existing.whatsapp_group_invited_at || '';
+
+  db.prepare(`
+    UPDATE payments
+    SET status = 'paid',
+        stripe_payment_intent = COALESCE(NULLIF(?, ''), stripe_payment_intent),
+        whatsapp_group_invited_at = COALESCE(NULLIF(?, ''), whatsapp_group_invited_at),
+        notes = COALESCE(NULLIF(?, ''), notes),
+        updated_at = ?
+    WHERE id = ?
+  `).run(stripeIntent, invitedAt, sourceNote, now, existing.id);
+
+  if (existing.member_id) {
+    db.prepare(`
+      UPDATE members
+      SET payment_status = 'paid',
+          status = 'active',
+          whatsapp_group_invited_at = COALESCE(NULLIF(?, ''), whatsapp_group_invited_at),
+          updated_at = ?
+      WHERE id = ?
+    `).run(invitedAt, now, existing.member_id);
+  }
+
+  const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(existing.id);
+  logActivity(
+    db,
+    'payment',
+    `${updated.member_name} paid ₹${Number(updated.amount_inr).toLocaleString('en-IN')} (${updated.method.toUpperCase()})${groupUrl ? ' — group invite unlocked' : ''}`
+  );
+  broadcast('payment.updated', { id: updated.id, memberName: updated.member_name, amount: updated.amount_inr });
+  broadcast('snapshot.refresh', { source: 'payment-paid', id: updated.id });
+  void syncToGoogleSheets(db, 'Payments', updated);
+  return updated;
+}
+
 const app = express();
 
 // Stripe webhook MUST receive raw body before express.json()
@@ -61,34 +144,21 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), (req
 
   if (event.type === 'checkout.session.completed') {
     const session = event.data.object;
-    const now = new Date().toISOString();
     const existing = db
       .prepare('SELECT * FROM payments WHERE stripe_session_id = ?')
       .get(session.id);
-
     if (existing) {
-      db.prepare(`
-        UPDATE payments SET status = 'paid', stripe_payment_intent = ?, updated_at = ?
-        WHERE id = ?
-      `).run(String(session.payment_intent || ''), now, existing.id);
-
-      if (existing.member_id) {
-        db.prepare(`
-          UPDATE members SET payment_status = 'paid', status = 'active', updated_at = ?
-          WHERE id = ?
-        `).run(now, existing.member_id);
-      }
-      broadcast('payment.updated', { id: existing.id, status: 'paid' });
-      broadcast('snapshot.refresh', {});
+      finalizePaidPayment(existing.id, String(session.payment_intent || ''), 'Paid via Stripe Checkout');
     }
   }
 
   res.json({ received: true });
 });
 
-app.use(express.json({ limit: '1mb' }));
+// Generous JSON limit for compressed member profile photos & before/after images
+app.use(express.json({ limit: '6mb' }));
 
-// Health & public config (never exposes secrets)
+// Health & public config (never exposes secrets or private WhatsApp group invite link)
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
@@ -110,15 +180,30 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/public/config', (_req, res) => {
-  const whatsappNumber = getSetting(db, 'whatsapp_number', process.env.WHATSAPP_NUMBER || '917207819299');
+  const pub = getPublicSettings(db);
+  const transformationsCount = db
+    .prepare('SELECT COUNT(*) as c FROM transformations WHERE published = 1')
+    .get().c;
   res.json({
-    whatsappNumber,
+    ...pub,
     stripeConfigured,
-    plans: db.prepare('SELECT id, name, description, duration_days, price_inr FROM plans WHERE active = 1 ORDER BY sort_order ASC').all(),
+    transformationsCount,
+    plans: db
+      .prepare('SELECT id, name, description, duration_days, price_inr FROM plans WHERE active = 1 ORDER BY sort_order ASC')
+      .all(),
   });
 });
 
-// Public free-trial intake (saves inquiry directly to SQLite & pushes realtime SSE update)
+// Public Transformations gallery (only published real owner entries)
+app.get('/api/public/transformations', (_req, res) => {
+  const pub = getPublicSettings(db);
+  const items = db
+    .prepare('SELECT id, title, member_label, program_id, duration_text, story, before_photo, after_photo, created_at FROM transformations WHERE published = 1 ORDER BY sort_order ASC, created_at DESC')
+    .all();
+  res.json({ gym: pub, transformations: items });
+});
+
+// Public free-trial intake (saves directly to SQLite, logs activity, pushes SSE, syncs Google Sheets)
 app.post('/api/trials', (req, res) => {
   const name = String(req.body?.name || '').trim();
   const phone = String(req.body?.phone || '').trim();
@@ -135,10 +220,21 @@ app.post('/api/trials', (req, res) => {
   db.prepare(`
     INSERT INTO trials (id, name, phone, program_id, preferred_slot, status, notes, created_at)
     VALUES (?, ?, ?, ?, ?, 'new', ?, ?)
-  `).run(id, name.slice(0, 120), phone.slice(0, 32), program_id.slice(0, 64), preferred_slot.slice(0, 80), notes.slice(0, 400), now);
+  `).run(
+    id,
+    name.slice(0, 120),
+    phone.slice(0, 32),
+    program_id.slice(0, 64),
+    preferred_slot.slice(0, 80),
+    notes.slice(0, 400),
+    now
+  );
 
   const created = db.prepare('SELECT * FROM trials WHERE id = ?').get(id);
+  logActivity(db, 'trial', `New free trial: ${created.name} (${created.phone}) — ${created.preferred_slot}`);
   broadcast('trial.created', created);
+  broadcast('snapshot.refresh', { source: 'trial-created', id });
+  void syncToGoogleSheets(db, 'Trials', created);
   res.status(201).json(created);
 });
 
@@ -156,6 +252,7 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
     const amountInr = Math.round(customAmountInr > 0 ? customAmountInr : Number(plan?.price_inr || 0));
     const memberName = member?.name || memberNameInput || 'Walk-in Member';
     const planName = plan?.name || String(req.body?.plan_name || 'Gym Membership').trim();
+    const gymName = getSetting(db, 'gym_name', 'Rohit Gym');
 
     if (amountInr <= 0) {
       return res.status(400).json({ error: 'Set a valid INR amount greater than 0 before creating a payment link.' });
@@ -177,7 +274,7 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
               currency,
               unit_amount: amountInr * 100,
               product_data: {
-                name: `Rohit Gym — ${planName}`,
+                name: `${gymName} — ${planName}`,
                 description: memberName,
               },
             },
@@ -193,6 +290,7 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', ?, 'Stripe Checkout link generated', ?, ?)
       `).run(paymentId, member?.id || '', memberName, plan?.id || '', planName, amountInr, currency, session.id, now, now);
 
+      logActivity(db, 'payment', `Stripe link created for ${memberName} (₹${amountInr.toLocaleString('en-IN')})`);
       broadcast('snapshot.refresh', { source: 'stripe-link' });
       return res.status(201).json({
         mode: 'stripe',
@@ -202,13 +300,13 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
       });
     }
 
-    // Local test-ledger fallback (explicitly labeled non-live!)
     const fakeSessionId = `local_test_${paymentId}`;
     db.prepare(`
       INSERT INTO payments (id, member_id, member_name, plan_id, plan_name, amount_inr, currency, method, status, stripe_session_id, notes, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', ?, 'Test mode: set STRIPE_SECRET_KEY in .env for live Stripe Checkout', ?, ?)
     `).run(paymentId, member?.id || '', memberName, plan?.id || '', planName, amountInr, currency, fakeSessionId, now, now);
 
+    logActivity(db, 'payment', `Test checkout created for ${memberName} (₹${amountInr.toLocaleString('en-IN')})`);
     broadcast('snapshot.refresh', { source: 'local-checkout' });
     return res.status(201).json({
       mode: 'local-ledger',
@@ -221,52 +319,57 @@ app.post('/api/payments/create-checkout-session', async (req, res) => {
   }
 });
 
-// Public payment status lookup for /pay.html
+// Public payment status lookup for /pay.html (unlocks private WhatsApp group invite ONLY when paid!)
 app.get('/api/payments/lookup/:paymentId', async (req, res) => {
-  const payment = db.prepare('SELECT id, member_name, plan_name, amount_inr, currency, method, status, stripe_session_id, notes, created_at FROM payments WHERE id = ?').get(req.params.paymentId);
+  let payment = db
+    .prepare('SELECT id, member_id, member_name, plan_name, amount_inr, currency, method, status, stripe_session_id, whatsapp_group_invited_at, notes, created_at FROM payments WHERE id = ?')
+    .get(req.params.paymentId);
   if (!payment) return res.status(404).json({ error: 'Payment record not found.' });
 
-  // If Stripe is configured and a real session_id exists, reconcile live status
   if (stripe && req.query.session_id && payment.status === 'pending') {
     try {
       const session = await stripe.checkout.sessions.retrieve(String(req.query.session_id));
       if (session.payment_status === 'paid') {
-        const now = new Date().toISOString();
-        db.prepare(`UPDATE payments SET status = 'paid', stripe_payment_intent = ?, updated_at = ? WHERE id = ?`)
-          .run(String(session.payment_intent || ''), now, payment.id);
-        payment.status = 'paid';
-        broadcast('snapshot.refresh', { source: 'stripe-reconcile' });
+        payment = finalizePaidPayment(payment.id, String(session.payment_intent || ''), 'Paid via Stripe Checkout');
       }
     } catch {
       // keep existing state
     }
   }
 
-  res.json({ payment, stripeConfigured });
+  const groupUrl = getSetting(db, 'whatsapp_group_url', '').trim();
+  const gymName = getSetting(db, 'gym_name', 'Rohit Gym');
+  const whatsappNumber = getSetting(db, 'whatsapp_number', '917207819299');
+
+  res.json({
+    payment,
+    stripeConfigured,
+    gymName,
+    whatsappNumber,
+    whatsappGroupUrl: payment.status === 'paid' && groupUrl ? groupUrl : '',
+  });
 });
 
-// Simulate local-test confirmation ONLY when STRIPE_SECRET_KEY is not configured
+// Local-test confirmation ONLY when STRIPE_SECRET_KEY is not configured
 app.post('/api/payments/local-confirm/:paymentId', (req, res) => {
   if (stripeConfigured) {
     return res.status(403).json({ error: 'Live Stripe mode active. Confirmation must come from Stripe webhook.' });
   }
-  const payment = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.paymentId);
-  if (!payment) return res.status(404).json({ error: 'Payment record not found.' });
-  const now = new Date().toISOString();
-  db.prepare(`UPDATE payments SET status = 'paid', notes = 'Confirmed in local test mode (no real card charged)', updated_at = ? WHERE id = ?`)
-    .run(now, payment.id);
-  if (payment.member_id) {
-    db.prepare(`UPDATE members SET payment_status = 'paid', status = 'active', updated_at = ? WHERE id = ?`)
-      .run(now, payment.member_id);
-  }
-  broadcast('snapshot.refresh', { source: 'local-confirm' });
-  res.json({ ok: true, payment: db.prepare('SELECT * FROM payments WHERE id = ?').get(payment.id) });
+  const updated = finalizePaidPayment(
+    req.params.paymentId,
+    '',
+    'Confirmed in local test mode (no real card charged)'
+  );
+  if (!updated) return res.status(404).json({ error: 'Payment record not found.' });
+  const groupUrl = getSetting(db, 'whatsapp_group_url', '').trim();
+  res.json({ ok: true, payment: updated, whatsappGroupUrl: groupUrl });
 });
 
 // ---------------- Owner Auth ----------------
 app.post('/api/auth/login', (req, res) => {
   const { passcode } = req.body || {};
-  if (!verifyPasscode(passcode)) {
+  const storedHash = getSetting(db, 'owner_passcode_hash', '');
+  if (!verifyPasscode(passcode, storedHash)) {
     return res.status(401).json({ error: 'Wrong passcode.' });
   }
   const token = createSessionToken();
@@ -330,12 +433,78 @@ app.get('/api/admin/snapshot', requireOwner, (_req, res) => {
         : 'local-ledger',
       currency: (process.env.STRIPE_CURRENCY || 'inr').toUpperCase(),
       realtimeClients: sseClients.size,
-      passcodeCustom: Boolean(process.env.OWNER_PASSCODE),
+      passcodeCustom: Boolean(process.env.OWNER_PASSCODE || snapshot.settings.customPasscodeSet),
+      checkedAt: new Date().toISOString(),
     },
   });
 });
 
-// Members CRUD
+// DB Live Ping & Stats
+app.get('/api/admin/db/ping', requireOwner, (_req, res) => {
+  const start = performance.now();
+  const counts = {
+    members: db.prepare('SELECT COUNT(*) as c FROM members').get().c,
+    trials: db.prepare('SELECT COUNT(*) as c FROM trials').get().c,
+    payments: db.prepare('SELECT COUNT(*) as c FROM payments').get().c,
+    transformations: db.prepare('SELECT COUNT(*) as c FROM transformations').get().c,
+    plans: db.prepare('SELECT COUNT(*) as c FROM plans').get().c,
+  };
+  const latencyMs = Number((performance.now() - start).toFixed(2));
+  res.json({ ok: true, latencyMs, counts, path: path.basename(dbPath), ephemeral: isEphemeral, at: new Date().toISOString() });
+});
+
+// JSON Backup Download
+app.get('/api/admin/backup', requireOwner, (_req, res) => {
+  const snap = getSnapshot(db);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="rohit-gym-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.send(JSON.stringify(snap, null, 2));
+});
+
+// CSV Sheet Exports (Google Sheets / Excel ready)
+app.get('/api/admin/export/:kind.csv', requireOwner, (req, res) => {
+  const kind = req.params.kind;
+  const dateTag = new Date().toISOString().slice(0, 10);
+
+  let csv = '';
+  let filename = `rohit-gym-${kind}-${dateTag}.csv`;
+
+  if (kind === 'members') {
+    const rows = db.prepare('SELECT id, name, phone, email, program_id, status, payment_status, join_date, expires_at, whatsapp_group_invited_at, notes, created_at FROM members ORDER BY created_at DESC').all();
+    csv = rowsToCsv(['id', 'name', 'phone', 'email', 'program_id', 'status', 'payment_status', 'join_date', 'expires_at', 'whatsapp_group_invited_at', 'notes', 'created_at'], rows);
+  } else if (kind === 'trials') {
+    const rows = db.prepare('SELECT id, name, phone, program_id, preferred_slot, status, notes, created_at FROM trials ORDER BY created_at DESC').all();
+    csv = rowsToCsv(['id', 'name', 'phone', 'program_id', 'preferred_slot', 'status', 'notes', 'created_at'], rows);
+  } else if (kind === 'payments') {
+    const rows = db.prepare('SELECT id, member_id, member_name, plan_name, amount_inr, currency, method, status, stripe_session_id, whatsapp_group_invited_at, notes, created_at FROM payments ORDER BY created_at DESC').all();
+    csv = rowsToCsv(['id', 'member_id', 'member_name', 'plan_name', 'amount_inr', 'currency', 'method', 'status', 'stripe_session_id', 'whatsapp_group_invited_at', 'notes', 'created_at'], rows);
+  } else {
+    return res.status(404).json({ error: 'Unknown export type.' });
+  }
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
+});
+
+// Test Google Sheets Webhook
+app.post('/api/admin/sheets/test', requireOwner, async (_req, res) => {
+  const url = getSetting(db, 'sheets_webhook_url', '').trim();
+  if (!url) {
+    return res.status(400).json({ error: 'Paste your Google Apps Script Web App URL in Settings first.' });
+  }
+  const result = await syncToGoogleSheets(db, 'TestPing', {
+    message: 'Rohit Gym live sheet connection verified',
+    at: new Date().toISOString(),
+  });
+  broadcast('snapshot.refresh', { source: 'sheets-test' });
+  if (!result.ok) {
+    return res.status(502).json({ error: `Sheets webhook did not accept ping (${result.error || `HTTP ${result.status}`}).` });
+  }
+  res.json({ ok: true, status: getSetting(db, 'sheets_last_status') });
+});
+
+// Members CRUD (with profile photo)
 app.post('/api/admin/members', requireOwner, (req, res) => {
   const name = String(req.body?.name || '').trim();
   const phone = String(req.body?.phone || '').trim();
@@ -351,14 +520,17 @@ app.post('/api/admin/members', requireOwner, (req, res) => {
   const expiresAt = String(req.body?.expires_at || '');
   const email = String(req.body?.email || '').trim();
   const notes = String(req.body?.notes || '').trim();
+  const photoUrl = sanitizeImageData(req.body?.photo_url);
 
   db.prepare(`
-    INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, name.slice(0, 120), phone.slice(0, 32), email.slice(0, 120), programId, status, paymentStatus, joinDate, expiresAt, notes.slice(0, 500), now, now);
+    INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, photo_url, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, name.slice(0, 120), phone.slice(0, 32), email.slice(0, 120), programId, status, paymentStatus, joinDate, expiresAt, notes.slice(0, 500), photoUrl, now, now);
 
   const member = db.prepare('SELECT * FROM members WHERE id = ?').get(id);
+  logActivity(db, 'member', `Added member: ${member.name} (${member.status})`);
   broadcast('snapshot.refresh', { source: 'member-created', id });
+  void syncToGoogleSheets(db, 'Members', { ...member, photo_url: member.photo_url ? '[photo stored]' : '' });
   res.status(201).json(member);
 });
 
@@ -367,6 +539,9 @@ app.patch('/api/admin/members/:id', requireOwner, (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Member not found.' });
 
   const now = new Date().toISOString();
+  const photoUrl =
+    req.body?.photo_url !== undefined ? sanitizeImageData(req.body.photo_url) : existing.photo_url;
+
   const next = {
     name: req.body?.name !== undefined ? String(req.body.name).trim() : existing.name,
     phone: req.body?.phone !== undefined ? String(req.body.phone).trim() : existing.phone,
@@ -377,22 +552,41 @@ app.patch('/api/admin/members/:id', requireOwner, (req, res) => {
     join_date: req.body?.join_date !== undefined ? String(req.body.join_date) : existing.join_date,
     expires_at: req.body?.expires_at !== undefined ? String(req.body.expires_at) : existing.expires_at,
     notes: req.body?.notes !== undefined ? String(req.body.notes) : existing.notes,
+    whatsapp_group_invited_at:
+      req.body?.mark_group_invited ? now : existing.whatsapp_group_invited_at || '',
   };
 
   db.prepare(`
     UPDATE members
-    SET name = ?, phone = ?, email = ?, program_id = ?, status = ?, payment_status = ?, join_date = ?, expires_at = ?, notes = ?, updated_at = ?
+    SET name = ?, phone = ?, email = ?, program_id = ?, status = ?, payment_status = ?, join_date = ?, expires_at = ?, notes = ?, photo_url = ?, whatsapp_group_invited_at = ?, updated_at = ?
     WHERE id = ?
-  `).run(next.name, next.phone, next.email, next.program_id, next.status, next.payment_status, next.join_date, next.expires_at, next.notes, now, existing.id);
+  `).run(
+    next.name,
+    next.phone,
+    next.email,
+    next.program_id,
+    next.status,
+    next.payment_status,
+    next.join_date,
+    next.expires_at,
+    next.notes,
+    photoUrl,
+    next.whatsapp_group_invited_at,
+    now,
+    existing.id
+  );
 
   const updated = db.prepare('SELECT * FROM members WHERE id = ?').get(existing.id);
+  logActivity(db, 'member', `Updated member: ${updated.name}`);
   broadcast('snapshot.refresh', { source: 'member-updated', id: existing.id });
   res.json(updated);
 });
 
 app.delete('/api/admin/members/:id', requireOwner, (req, res) => {
+  const existing = db.prepare('SELECT name FROM members WHERE id = ?').get(req.params.id);
   const result = db.prepare('DELETE FROM members WHERE id = ?').run(req.params.id);
   if (result.changes === 0) return res.status(404).json({ error: 'Member not found.' });
+  logActivity(db, 'member', `Removed member: ${existing?.name || req.params.id}`);
   broadcast('snapshot.refresh', { source: 'member-deleted', id: req.params.id });
   res.json({ ok: true });
 });
@@ -411,10 +605,22 @@ app.patch('/api/admin/trials/:id', requireOwner, (req, res) => {
     const now = new Date().toISOString();
     const memId = makeId('mem');
     db.prepare(`
-      INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, created_at, updated_at)
-      VALUES (?, ?, ?, '', ?, 'trial', 'pending', ?, '', ?, ?, ?)
-    `).run(memId, existing.name, existing.phone, existing.program_id || 'beginner-strength', now.slice(0, 10), `Converted from trial (${existing.preferred_slot})`, now, now);
+      INSERT INTO members (id, name, phone, email, program_id, status, payment_status, join_date, expires_at, notes, photo_url, created_at, updated_at)
+      VALUES (?, ?, ?, '', ?, 'trial', 'pending', ?, '', ?, '', ?, ?)
+    `).run(
+      memId,
+      existing.name,
+      existing.phone,
+      existing.program_id || 'beginner-strength',
+      now.slice(0, 10),
+      `Converted from trial (${existing.preferred_slot})`,
+      now,
+      now
+    );
     db.prepare("UPDATE trials SET status = 'converted' WHERE id = ?").run(existing.id);
+    logActivity(db, 'trial', `Converted trial to member: ${existing.name}`);
+  } else {
+    logActivity(db, 'trial', `Trial ${existing.name} marked ${status}`);
   }
 
   broadcast('snapshot.refresh', { source: 'trial-updated', id: existing.id });
@@ -448,27 +654,97 @@ app.post('/api/admin/payments/manual', requireOwner, (req, res) => {
   db.prepare(`
     INSERT INTO payments (id, member_id, member_name, plan_id, plan_name, amount_inr, currency, method, status, notes, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, 'inr', ?, ?, ?, ?, ?)
-  `).run(id, member?.id || '', memberName, plan?.id || '', plan?.name || String(req.body?.plan_name || 'Manual Entry'), amountInr, method, status, notes.slice(0, 300), now, now);
+  `).run(
+    id,
+    member?.id || '',
+    memberName,
+    plan?.id || '',
+    plan?.name || String(req.body?.plan_name || 'Manual Entry'),
+    amountInr,
+    method,
+    status === 'paid' ? 'pending' : status,
+    notes.slice(0, 300),
+    now,
+    now
+  );
 
-  if (member && status === 'paid') {
-    db.prepare(`UPDATE members SET payment_status = 'paid', status = 'active', updated_at = ? WHERE id = ?`)
-      .run(now, member.id);
+  const created =
+    status === 'paid'
+      ? finalizePaidPayment(id, '', notes)
+      : db.prepare('SELECT * FROM payments WHERE id = ?').get(id);
+
+  if (status !== 'paid') {
+    broadcast('snapshot.refresh', { source: 'manual-payment', id });
   }
-
-  broadcast('snapshot.refresh', { source: 'manual-payment', id });
-  res.status(201).json(db.prepare('SELECT * FROM payments WHERE id = ?').get(id));
+  const groupUrl = getSetting(db, 'whatsapp_group_url', '').trim();
+  res.status(201).json({ ...created, whatsappGroupUrl: status === 'paid' ? groupUrl : '' });
 });
 
 app.patch('/api/admin/payments/:id', requireOwner, (req, res) => {
   const existing = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Payment not found.' });
-  const status = ['paid', 'pending', 'failed', 'refunded'].includes(req.body?.status) ? req.body.status : existing.status;
+  const status = ['paid', 'pending', 'failed', 'refunded'].includes(req.body?.status)
+    ? req.body.status
+    : existing.status;
+
+  if (status === 'paid') {
+    const updated = finalizePaidPayment(existing.id, '', '');
+    return res.json({ ok: true, payment: updated, whatsappGroupUrl: getSetting(db, 'whatsapp_group_url', '').trim() });
+  }
+
   const now = new Date().toISOString();
   db.prepare('UPDATE payments SET status = ?, updated_at = ? WHERE id = ?').run(status, now, existing.id);
-  if (existing.member_id && status === 'paid') {
-    db.prepare(`UPDATE members SET payment_status = 'paid', status = 'active', updated_at = ? WHERE id = ?`).run(now, existing.member_id);
-  }
   broadcast('snapshot.refresh', { source: 'payment-status', id: existing.id });
+  res.json({ ok: true });
+});
+
+// Transformations CRUD (Owner Console manages real before/after client results)
+app.post('/api/admin/transformations', requireOwner, (req, res) => {
+  const title = String(req.body?.title || '').trim();
+  const memberLabel = String(req.body?.member_label || '').trim();
+  const programId = String(req.body?.program_id || 'beginner-strength').trim();
+  const durationText = String(req.body?.duration_text || '').trim();
+  const story = String(req.body?.story || '').trim();
+  const beforePhoto = sanitizeImageData(req.body?.before_photo, 1_800_000);
+  const afterPhoto = sanitizeImageData(req.body?.after_photo, 1_800_000);
+  const published = req.body?.published === false ? 0 : 1;
+
+  if (!title || !memberLabel || !beforePhoto || !afterPhoto) {
+    return res.status(400).json({ error: 'Title, client name, before photo, and after photo are required.' });
+  }
+
+  const id = makeId('trf');
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO transformations (id, title, member_label, program_id, duration_text, story, before_photo, after_photo, published, sort_order, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+  `).run(id, title.slice(0, 120), memberLabel.slice(0, 80), programId, durationText.slice(0, 60), story.slice(0, 600), beforePhoto, afterPhoto, published, now);
+
+  const item = db.prepare('SELECT * FROM transformations WHERE id = ?').get(id);
+  logActivity(db, 'transformation', `Added transformation: ${item.title} (${item.member_label})`);
+  broadcast('snapshot.refresh', { source: 'transformation-created', id });
+  res.status(201).json(item);
+});
+
+app.patch('/api/admin/transformations/:id', requireOwner, (req, res) => {
+  const existing = db.prepare('SELECT * FROM transformations WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Transformation not found.' });
+  const published = req.body?.published !== undefined ? (req.body.published ? 1 : 0) : existing.published;
+  const title = req.body?.title !== undefined ? String(req.body.title).trim() : existing.title;
+  const story = req.body?.story !== undefined ? String(req.body.story).trim() : existing.story;
+  db.prepare('UPDATE transformations SET title = ?, story = ?, published = ? WHERE id = ?').run(
+    title,
+    story,
+    published,
+    existing.id
+  );
+  broadcast('snapshot.refresh', { source: 'transformation-updated', id: existing.id });
+  res.json({ ok: true });
+});
+
+app.delete('/api/admin/transformations/:id', requireOwner, (req, res) => {
+  db.prepare('DELETE FROM transformations WHERE id = ?').run(req.params.id);
+  broadcast('snapshot.refresh', { source: 'transformation-deleted', id: req.params.id });
   res.json({ ok: true });
 });
 
@@ -480,21 +756,63 @@ app.patch('/api/admin/plans/:id', requireOwner, (req, res) => {
   const durationDays = Math.max(1, Math.round(Number(req.body?.duration_days ?? existing.duration_days)));
   const description = String(req.body?.description ?? existing.description).trim();
   const now = new Date().toISOString();
-  db.prepare('UPDATE plans SET price_inr = ?, duration_days = ?, description = ?, updated_at = ? WHERE id = ?')
-    .run(priceInr, durationDays, description, now, existing.id);
+  db.prepare('UPDATE plans SET price_inr = ?, duration_days = ?, description = ?, updated_at = ? WHERE id = ?').run(
+    priceInr,
+    durationDays,
+    description,
+    now,
+    existing.id
+  );
+  logActivity(db, 'settings', `Updated plan ${existing.name}: ₹${priceInr}`);
   broadcast('snapshot.refresh', { source: 'plan-updated', id: existing.id });
   res.json(db.prepare('SELECT * FROM plans WHERE id = ?').get(existing.id));
 });
 
-// Settings (WhatsApp phone number)
+// Full live Owner Settings (gym name, owner, city, timings, WhatsApp number, WhatsApp group URL, Google Sheets webhook, passcode)
 app.patch('/api/admin/settings', requireOwner, (req, res) => {
-  if (req.body?.whatsapp_number !== undefined) {
-    const cleaned = String(req.body.whatsapp_number).replace(/\D/g, '');
+  const b = req.body || {};
+
+  if (b.gym_name !== undefined) setSetting(db, 'gym_name', String(b.gym_name).trim().slice(0, 80) || 'Rohit Gym');
+  if (b.owner_name !== undefined) setSetting(db, 'owner_name', String(b.owner_name).trim().slice(0, 80));
+  if (b.city !== undefined) setSetting(db, 'city', String(b.city).trim().slice(0, 80));
+  if (b.timings !== undefined) setSetting(db, 'timings', String(b.timings).trim().slice(0, 160));
+
+  if (b.whatsapp_number !== undefined) {
+    const cleaned = String(b.whatsapp_number).replace(/\D/g, '');
     if (cleaned.length < 8) {
-      return res.status(400).json({ error: 'Enter a valid phone number with country code (e.g. 917207819299).' });
+      return res.status(400).json({ error: 'Enter a valid WhatsApp number with country code (e.g. 917207819299).' });
     }
     setSetting(db, 'whatsapp_number', cleaned);
   }
+
+  if (b.whatsapp_group_url !== undefined) {
+    const url = String(b.whatsapp_group_url).trim();
+    if (url && !url.startsWith('https://chat.whatsapp.com/') && !url.startsWith('https://wa.me/')) {
+      return res.status(400).json({ error: 'WhatsApp group link must start with https://chat.whatsapp.com/' });
+    }
+    setSetting(db, 'whatsapp_group_url', url);
+  }
+
+  if (b.sheets_webhook_url !== undefined) {
+    const url = String(b.sheets_webhook_url).trim();
+    if (url && !url.startsWith('https://')) {
+      return res.status(400).json({ error: 'Google Sheets webhook URL must start with https://' });
+    }
+    setSetting(db, 'sheets_webhook_url', url);
+    if (!url) setSetting(db, 'sheets_last_status', 'Not connected');
+  }
+
+  if (b.new_passcode !== undefined && String(b.new_passcode).trim()) {
+    const np = String(b.new_passcode).trim();
+    if (np.length < 6) {
+      return res.status(400).json({ error: 'New owner passcode must be at least 6 characters.' });
+    }
+    setSetting(db, 'owner_passcode_hash', hashPasscode(np));
+    logActivity(db, 'settings', 'Owner console passcode updated');
+  } else {
+    logActivity(db, 'settings', 'Owner settings saved');
+  }
+
   broadcast('snapshot.refresh', { source: 'settings-updated' });
   res.json({ ok: true, whatsappNumber: getSetting(db, 'whatsapp_number') });
 });
@@ -504,6 +822,7 @@ if (!isVercel && fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('/admin', (_req, res) => res.sendFile(path.join(distDir, 'admin.html')));
   app.get('/pay', (_req, res) => res.sendFile(path.join(distDir, 'pay.html')));
+  app.get('/transformations', (_req, res) => res.sendFile(path.join(distDir, 'transformations.html')));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
     return res.sendFile(path.join(distDir, 'index.html'));
@@ -523,7 +842,7 @@ if (isEntry && !isVercel) {
     console.log(`Rohit Gym server listening at http://localhost:${PORT}`);
     console.log(`  Database : SQLite (${dbPath})`);
     console.log(`  Stripe   : ${stripeConfigured ? (stripeSecret.startsWith('sk_live_') ? 'LIVE' : 'TEST') : 'local-ledger mode (set STRIPE_SECRET_KEY in .env for live Checkout)'}`);
-    if (!process.env.OWNER_PASSCODE) {
+    if (!process.env.OWNER_PASSCODE && !getSetting(db, 'owner_passcode_hash', '')) {
       console.log(`  Owner PC : ${getOwnerPasscode()} (default local dev passcode; set OWNER_PASSCODE in .env to override)`);
     }
   });
