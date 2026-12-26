@@ -628,6 +628,7 @@ function renderTeamAndSalaries() {
             <td>₹${formatInr(u.salary_inr)}</td>
             <td><span class="badge ${Number(u.active) ? 'badge--ok' : 'badge--bad'}">${Number(u.active) ? 'active' : 'disabled'}</span></td>
             <td class="actions-cell">
+              <button type="button" class="adm-btn-sm" data-copy-login="${esc(u.username)}" data-copy-role="${esc(u.role)}">Copy link</button>
               <button type="button" class="adm-btn-sm" data-edit-sal="${esc(u.id)}" data-cur-sal="${esc(u.salary_inr)}">Salary</button>
               <button type="button" class="adm-btn-sm" data-reset-pwd="${esc(u.id)}">Reset pwd</button>
               <button type="button" class="adm-btn-sm" data-toggle-user="${esc(u.id)}" data-act="${Number(u.active) ? '0' : '1'}">${Number(u.active) ? 'Disable' : 'Enable'}</button>
@@ -638,6 +639,14 @@ function renderTeamAndSalaries() {
           .join('')
       : '<tr><td colspan="5" class="empty-cell">No accounts yet.</td></tr>';
 
+    uTbody.querySelectorAll('[data-copy-login]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const path = btn.dataset.copyRole === 'owner' ? '/admin.html' : '/staff.html';
+        const txt = `Rohit Gym ${btn.dataset.copyRole === 'owner' ? 'Owner' : 'Staff'} Portal: ${window.location.origin}${path}\nLogin ID: ${btn.dataset.copyLogin}`;
+        await navigator.clipboard?.writeText(txt).catch(() => {});
+        showToast(`Copied ${path} & Login ID "${btn.dataset.copyLogin}"`);
+      });
+    });
     uTbody.querySelectorAll('[data-edit-sal]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const val = prompt('Set monthly salary (INR):', btn.dataset.curSal || '0');
@@ -864,8 +873,8 @@ document.getElementById('user-create-form')?.addEventListener('submit', async (e
         password: fd.get('password'),
       }),
     });
-    fb.textContent = `Created ${u.role} login: @${u.username}`;
-    showToast(`Login ID @${u.username} ready for ${u.role === 'owner' ? '/admin.html' : '/staff.html'}`);
+    fb.textContent = `Created ${u.role} login ID "${u.username}" — sign in at ${window.location.origin}${u.role === 'owner' ? '/admin.html' : '/staff.html'}`;
+    showToast(`Login ID "${u.username}" ready on ${u.role === 'owner' ? '/admin.html' : '/staff.html'}`);
     e.target.reset();
     loadSnapshot();
   } catch (err) {

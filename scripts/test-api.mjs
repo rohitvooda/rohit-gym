@@ -185,12 +185,13 @@ async function run() {
     });
     assert.equal(salRes.status, 201);
 
-    // Sign in as staff
+    // Sign in as staff (also verify forgiving "@SaiDesk" + space + phone login!)
     const staffLogin = await (await fetch(`${BASE}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'saidesk', password: 'staffpassword1', portal: 'staff' }),
+      body: JSON.stringify({ username: '@Sai Desk', password: 'staffpassword1', portal: 'staff' }),
     })).json();
+    assert.ok(staffLogin.token, 'Normalized @Sai Desk login must succeed');
     const staffHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${staffLogin.token}` };
 
     // Staff CAN view own snapshot & own salary, CANNOT access owner snapshot or create users (403!)

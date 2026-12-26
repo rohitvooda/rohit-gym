@@ -128,6 +128,7 @@ async function finalizePaidPayment(paymentId, stripeIntent = '', sourceNote = ''
 }
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Stripe webhook MUST receive raw body before express.json()
 app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), ah(async (req, res) => {
@@ -386,16 +387,44 @@ app.post('/api/payments/local-confirm/:paymentId', ah(async (req, res) => {
 
 // ---------------- Multi-Role Auth ----------------
 app.post('/api/auth/login', ah(async (req, res) => {
-  const username = String(req.body?.username || '').trim().toLowerCase();
+  const rawInput = String(req.body?.username || '').trim();
+  const username = rawInput.toLowerCase().replace(/^@+/, '').replace(/\s+/g, '');
+  const cleanDigits = rawInput.replace(/\D/g, '');
   const passcode = String(req.body?.passcode || req.body?.password || '');
   const portal = String(req.body?.portal || 'any').toLowerCase();
 
   let matchedUser = null;
 
-  if (username) {
-    const u = await store.get('SELECT * FROM users WHERE username = ?', [username]);
-    if (!u || !Number(u.active)) return res.status(401).json({ error: 'Invalid login ID or account disabled.' });
-    if (!verifyPasscode(passcode, u.password_hash)) return res.status(401).json({ error: 'Wrong password.' });
+  if (rawInput) {
+    // 1) Try normalized username (handles "@saikumar", "Sai Kumar", "SAIKUMAR")
+    let u = await store.get('SELECT * FROM users WHERE LOWER(username) = ?', [username]);
+    // 2) Try exact stripped alphanumeric username match (matches create sanitization)
+    if (!u) {
+      const sanitized = username.replace(/[^a-z0-9._-]/g, '');
+      if (sanitized && sanitized !== username) {
+        u = await store.get('SELECT * FROM users WHERE LOWER(username) = ?', [sanitized]);
+      }
+    }
+    // 3) Fallback: allow staff/owners to sign in using their saved phone number (last 10 digits)
+    if (!u && cleanDigits.length >= 8) {
+      const allUsers = await store.all('SELECT * FROM users');
+      u = allUsers.find((row) => {
+        const rd = String(row.phone || '').replace(/\D/g, '');
+        return rd.length >= 8 && rd.endsWith(cleanDigits.slice(-10));
+      }) || null;
+    }
+
+    if (!u) {
+      return res.status(401).json({
+        error: `No login account found for "${rawInput}". Create it in Owner Portal → Team & Salaries on this exact site URL, or check the Login ID spelling.`,
+      });
+    }
+    if (!Number(u.active)) {
+      return res.status(403).json({ error: `Account "@${u.username}" is currently disabled. Ask the owner to enable it.` });
+    }
+    if (!verifyPasscode(passcode, u.password_hash)) {
+      return res.status(401).json({ error: 'Wrong password.' });
+    }
     matchedUser = u;
   } else {
     const storedHash = await getSetting(store, 'owner_passcode_hash', '');
